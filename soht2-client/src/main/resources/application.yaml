@@ -10,13 +10,9 @@ spring:
     fail-on-write-error: true
   jackson:
     date-format: tools.jackson.databind.util.StdDateFormat
-    datatype:
-      datetime:
-        write-dates-as-timestamps: false
-    serialization:
-      fail-on-empty-beans: false
-    deserialization:
-      fail-on-unknown-properties: false
+    datatype.datetime.write-dates-as-timestamps: false
+    serialization.fail-on-empty-beans: false
+    deserialization.fail-on-unknown-properties: false
     default-property-inclusion: non_null
   threads.virtual.enabled: true
   # A duplex download is held by the server for up to soht2.server.download-hold-timeout (25s by
