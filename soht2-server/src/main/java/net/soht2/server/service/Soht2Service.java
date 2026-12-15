@@ -7,6 +7,7 @@ import static java.util.stream.Collectors.toSet;
 import static net.soht2.common.compress.Compressor.compressorCache;
 import static net.soht2.common.util.AuxUtil.peek;
 import static net.soht2.common.util.AuxUtil.readAvailable;
+import static net.soht2.server.service.ExceptionHelper.badGateway;
 import static net.soht2.server.service.ExceptionHelper.conflict;
 import static net.soht2.server.service.ExceptionHelper.contentTooLarge;
 import static net.soht2.server.service.ExceptionHelper.gone;
@@ -64,14 +65,31 @@ public class Soht2Service {
    */
   public ServerConnection open(Soht2Connection soht2, Authentication authentication) {
     log.debug("open: soht2={}", soht2);
-    val connection =
-        ServerConnection.builder()
-            .soht2(soht2)
-            .socketTimeout((int) soht2ServerConfig.getSocketReadTimeout().toMillis())
-            .connectTimeout((int) soht2ServerConfig.getTargetConnectTimeout().toMillis())
-            .readBufferSize((int) soht2ServerConfig.getReadBufferSize().toBytes())
-            .postCloseAction(this::postCloseAction)
-            .build();
+    final ServerConnection connection;
+    try {
+      connection =
+          ServerConnection.builder()
+              .soht2(soht2)
+              .socketTimeout((int) soht2ServerConfig.getSocketReadTimeout().toMillis())
+              .connectTimeout((int) soht2ServerConfig.getTargetConnectTimeout().toMillis())
+              .readBufferSize((int) soht2ServerConfig.getReadBufferSize().toBytes())
+              .postCloseAction(this::postCloseAction)
+              .build();
+    } catch (Exception e) {
+      // the builder sneak-throws checked IOExceptions from vavr's Try.get(); map them to a
+      // clean 502 so a failed open is never answered with an unmapped exception
+      log.atWarn()
+          .setMessage("open: target connect failed - {}, answering 502")
+          .addArgument(e::toString)
+          .log();
+      throw badGateway(
+          "Failed to connect to target "
+              + soht2.targetHost()
+              + ":"
+              + soht2.targetPort()
+              + ": "
+              + e.getMessage());
+    }
     connections.put(soht2.id(), connection);
     return updateConnectionWithUser(connection, authentication);
   }

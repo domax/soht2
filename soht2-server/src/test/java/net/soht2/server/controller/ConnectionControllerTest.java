@@ -162,32 +162,31 @@ class ConnectionControllerTest {
   @SuppressWarnings("resource")
   @ParameterizedTest
   @ValueSource(strings = {"connect-refused", "connect-timeout"})
-  void open_targetConnectFailure_propagatesSameWay(String failure) {
-    val cause =
-        "connect-timeout".equals(failure)
-            ? new java.net.SocketTimeoutException("Connect timed out")
-            : new java.net.ConnectException("Connection refused");
+  void open_targetConnectFailure_BAD_GATEWAY(String failure) throws Exception {
+    val causeMessage =
+        "connect-timeout".equals(failure) ? "Connect timed out" : "Connection refused";
     doReturn(true)
         .when(soht2Service)
         .isTargetAllowed(any(Authentication.class), anyString(), anyInt());
     doAnswer(
             inv -> {
-              throw cause;
+              throw ExceptionHelper.badGateway(
+                  "Failed to connect to target targetHost:12345: " + causeMessage);
             })
         .when(soht2Service)
         .open(any(Soht2Connection.class), any(Authentication.class));
 
-    val result =
-        Try.of(() ->
-            mockMvc.perform(
-                post("/api/connection")
-                    .header("X-SOHT2-Client", "soht2-client")
-                    .queryParam("host", "targetHost")
-                    .queryParam("port", "12345")));
-
-    // not mapped by the application: the servlet container answers 500 for both failures
-    assertThat(result.isFailure()).isTrue();
-    assertThat(result.getCause()).hasRootCauseInstanceOf(cause.getClass());
+    // the service maps a target-connect failure to a clean 502; MockMvc resolves the status and
+    // carries the message as the error message (it does not render the error body)
+    mockMvc
+        .perform(
+            post("/api/connection")
+                .header("X-SOHT2-Client", "soht2-client")
+                .queryParam("host", "targetHost")
+                .queryParam("port", "12345"))
+        .andExpect(status().isBadGateway())
+        .andExpect(result ->
+            assertThat(result.getResponse().getErrorMessage()).contains("targetHost:12345"));
   }
 
   @SuppressWarnings("resource")

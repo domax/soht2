@@ -14,7 +14,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.vavr.control.Try;
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
@@ -470,6 +469,7 @@ class Soht2ServiceTest {
     }
   }
 
+  @SuppressWarnings("BusyWait")
   @Test
   void testClose_historyIsPersistedAsynchronously() throws Exception {
     try (val ignored = echoServer();
@@ -498,7 +498,6 @@ class Soht2ServiceTest {
       try (val target = listener.accept()) {
         // reset the connection so the next read fails with an expected SocketException
         target.setSoLinger(true, 0);
-        target.close();
       }
       Thread.sleep(200);
       assertThat(soht2Service.exchange(sc.soht2().id(), null, null).get()).isEmpty();
@@ -608,12 +607,33 @@ class Soht2ServiceTest {
       val result = Try.of(() -> openConnection("10.255.255.1", PORT_NUMBER));
       val elapsed = Duration.ofNanos(System.nanoTime() - start);
       assertThat(result.isFailure()).isTrue();
-      assertThat(result.getCause()).isInstanceOf(IOException.class);
+      assertThat(result.getCause())
+          .isInstanceOfSatisfying(
+              ResponseStatusException.class,
+              e -> {
+                assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                assertThat(e.getReason()).contains("10.255.255.1");
+              });
       assertThat(elapsed).isLessThan(Duration.ofSeconds(3));
       assertThat(soht2Service.list(authentication)).isEmpty();
     } finally {
       soht2ServerConfig.setTargetConnectTimeout(connectTimeout);
     }
+  }
+
+  @Test
+  void testOpen_refusedTargetFailsWithBadGateway() {
+    // nothing listens on port 1: the connect attempt is refused at once
+    val result = Try.of(() -> openConnection("localhost", 1));
+    assertThat(result.isFailure()).isTrue();
+    assertThat(result.getCause())
+        .isInstanceOfSatisfying(
+            ResponseStatusException.class,
+            e -> {
+              assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
+              assertThat(e.getReason()).contains("localhost:1");
+            });
+    assertThat(soht2Service.list(authentication)).isEmpty();
   }
 
   EchoServer echoServer() {

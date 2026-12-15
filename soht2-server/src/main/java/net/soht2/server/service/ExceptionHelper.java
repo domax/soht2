@@ -58,6 +58,10 @@ public final class ExceptionHelper {
     return createServerException(SERVICE_UNAVAILABLE, message);
   }
 
+  public static ResponseStatusException badGateway(String message) {
+    return createServerException(BAD_GATEWAY, message);
+  }
+
   @SuppressWarnings("DataFlowIssue")
   private static ResponseStatusException createClientException(HttpStatus status, String message) {
     return new ResponseStatusException(
