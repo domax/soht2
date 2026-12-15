@@ -75,7 +75,10 @@ soht2.server:
   database-path: ./soht2
   admin-username: admin
   open-api-server-url: http://localhost:8080
-  enable-history: true
+  history:
+    enable: true
+    queue-capacity: 1024
+    drain-timeout: PT10S
   abandoned-connections:
     timeout: PT1M
     check-interval: PT5S

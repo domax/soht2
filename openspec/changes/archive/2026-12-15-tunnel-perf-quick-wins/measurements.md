@@ -9,7 +9,7 @@ Environment (all runs on the same local machine):
 
 ## 5.2 History on vs off (32 sessions, 30 s, 32 KiB chunks)
 
-| metric            | enable-history=true | enable-history=false |
+| metric            | history.enable=true | history.enable=false |
 |-------------------|--------------------:|---------------------:|
 | rounds            | 159,347             | 159,599              |
 | errors            | 0                   | 0                    |

@@ -225,7 +225,8 @@ public class Soht2UserService implements UserDetailsService {
     if (userEntity.getRole().equals(UserEntity.ROLE_ADMIN) && !force)
       throw forbidden("Cannot delete admin user");
 
-    if (andHistory && soht2ServerConfig.isEnableHistory()) soht2HistoryService.deleteHistory(name);
+    if (andHistory && soht2ServerConfig.getHistory().isEnable())
+      soht2HistoryService.deleteHistory(name);
 
     userEntityRepository.delete(userEntity);
     evictUserCaches(name);

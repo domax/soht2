@@ -531,7 +531,7 @@ public class Soht2Service {
             .withClosedAt(LocalDateTime.now(ZoneId.systemDefault()))
             .withBytesExchanged(connection.bytesRead(), connection.bytesWritten());
     connections.remove(soht2.id());
-    if (soht2ServerConfig.isEnableHistory()) soht2HistoryWriter.enqueue(soht2);
+    if (soht2ServerConfig.getHistory().isEnable()) soht2HistoryWriter.enqueue(soht2);
   }
 
   private static String connectionIdMsg(UUID connectionId, String... msg) {

@@ -49,7 +49,7 @@ public class Soht2HistoryService {
    */
   @Transactional
   public void addHistory(Soht2Connection connection) {
-    if (!soht2ServerConfig.isEnableHistory()) throw serviceUnavailable(ERR_HISTORY_DISABLED);
+    if (!soht2ServerConfig.getHistory().isEnable()) throw serviceUnavailable(ERR_HISTORY_DISABLED);
     Try.of(() ->
             HistoryEntity.builder()
                 .userName(connection.user().username())
@@ -76,7 +76,7 @@ public class Soht2HistoryService {
    */
   @Transactional
   public void deleteHistory(String userName) {
-    if (!soht2ServerConfig.isEnableHistory()) throw serviceUnavailable(ERR_HISTORY_DISABLED);
+    if (!soht2ServerConfig.getHistory().isEnable()) throw serviceUnavailable(ERR_HISTORY_DISABLED);
     log.info("deleteHistory: userName={}", userName);
     historyEntityRepository.deleteAllByUserNameIgnoreCase(userName);
   }
@@ -116,7 +116,7 @@ public class Soht2HistoryService {
       @Nullable LocalDateTime closedBefore,
       HistoryPaging paging,
       Authentication authentication) {
-    if (!soht2ServerConfig.isEnableHistory()) throw serviceUnavailable(ERR_HISTORY_DISABLED);
+    if (!soht2ServerConfig.getHistory().isEnable()) throw serviceUnavailable(ERR_HISTORY_DISABLED);
     log.info(
         "searchHistory"
             + ": userName={}"

@@ -82,9 +82,6 @@ public class Soht2ServerConfig implements InitializingBean {
   /** A public URL of the OpenAPI server */
   private URI openApiServerUrl;
 
-  /** Whether to enable gathering the connection history. */
-  private boolean enableHistory = true;
-
   /** Properties for the asynchronous connection history writer. */
   private History history = new History();
 
@@ -154,6 +151,9 @@ public class Soht2ServerConfig implements InitializingBean {
    */
   @Data
   public static class History {
+
+    /** Whether to enable gathering the connection history. */
+    private boolean enable = true;
 
     /** The maximum number of history records buffered while waiting to be persisted. */
     private int queueCapacity = 1024;

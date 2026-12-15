@@ -92,7 +92,10 @@ Both the client and server components can be run using Java, so on both sides yo
       admin-username: "${SOHT2_USR}"               # Username for the admin user
       default-admin-password: "${SOHT2_PWD}"       # Default password for the admin user
       open-api-server-url: https://${SOHT2_SERVER} # Public URL of the OpenAPI server
-      enable-history: true                         # Enable gathering connection history
+      history:                                     # Settings for the asynchronous history writer
+        enable: true                               # Enable gathering connection history
+        queue-capacity: 1024                       # The max number of buffered history records
+        drain-timeout: PT10S                       # Max time allowed to drain buffered history
       download-hold-timeout: PT25S                 # Max time a duplex download waits for data
       target-connect-timeout: PT10S                # Max time to connect to a target host
       abandoned-connections:                       # Settings for abandoned connections
