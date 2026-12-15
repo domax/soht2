@@ -110,7 +110,7 @@ public class ConnectionController {
                 .open(
                     Soht2Connection.builder()
                         .user(Soht2User.builder().username(authentication.getName()).build())
-                        .clientHost(request.getRemoteHost())
+                        .clientHost(request.getRemoteAddr())
                         .targetHost(targetHost)
                         .targetPort(targetPort)
                         .build(),

@@ -8,9 +8,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.vavr.control.Try;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -26,11 +31,13 @@ import net.soht2.common.dto.Soht2Connection;
 import net.soht2.common.dto.Soht2User;
 import net.soht2.server.config.Soht2ServerConfig;
 import net.soht2.server.entity.UserEntity;
+import net.soht2.server.repository.HistoryEntityRepository;
 import net.soht2.server.test.EchoClient;
 import net.soht2.server.test.EchoServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpStatus;
@@ -52,6 +59,7 @@ class Soht2ServiceTest {
 
   @Autowired Soht2Service soht2Service;
   @Autowired Soht2ServerConfig soht2ServerConfig;
+  @Autowired HistoryEntityRepository historyEntityRepository;
 
   @MockitoBean Soht2UserService soht2UserService;
 
@@ -460,6 +468,82 @@ class Soht2ServiceTest {
       soht2Service.closeAbandonedConnections();
       assertThat(sc.isOpened()).isFalse();
     }
+  }
+
+  @Test
+  void testClose_historyIsPersistedAsynchronously() throws Exception {
+    try (val ignored = echoServer();
+        val sc = openConnection()) {
+      val id = sc.soht2().id();
+      historyEntityRepository.deleteAll();
+
+      // close only enqueues the record; the writer thread persists it shortly after
+      sc.close();
+      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (System.nanoTime() < deadline
+          && historyEntityRepository.findAll().stream()
+              .noneMatch(v -> id.equals(v.getConnectionId()))) {
+        Thread.sleep(20);
+      }
+      assertThat(historyEntityRepository.findAll())
+          .anySatisfy(v -> assertThat(v.getConnectionId()).isEqualTo(id));
+    }
+  }
+
+  @Test
+  void testExchange_expectedReset_logsDebugNotError() throws Exception {
+    val appender = attachAppender();
+    try (val listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        val sc = openConnection("localhost", listener.getLocalPort())) {
+      try (val target = listener.accept()) {
+        // reset the connection so the next read fails with an expected SocketException
+        target.setSoLinger(true, 0);
+        target.close();
+      }
+      Thread.sleep(200);
+      assertThat(soht2Service.exchange(sc.soht2().id(), null, null).get()).isEmpty();
+    } finally {
+      detachAppender(appender);
+    }
+    assertThat(appender.list).noneSatisfy(e -> assertThat(e.getLevel()).isEqualTo(Level.ERROR));
+    assertThat(appender.list)
+        .anySatisfy(e -> {
+          assertThat(e.getLevel()).isEqualTo(Level.DEBUG);
+          assertThat(e.getFormattedMessage()).startsWith("exchange:");
+        });
+  }
+
+  @Test
+  void testUpload_expectedGone_logsDebugNotWarn() {
+    val appender = attachAppender();
+    try {
+      // a missing (e.g. disconnected) connection fails with 410 Gone, which is expected
+      assertThat(soht2Service.upload(UUID.randomUUID(), 1, null, null).isFailure()).isTrue();
+    } finally {
+      detachAppender(appender);
+    }
+    assertThat(appender.list).noneSatisfy(e -> assertThat(e.getLevel()).isEqualTo(Level.WARN));
+    assertThat(appender.list)
+        .anySatisfy(e -> {
+          assertThat(e.getLevel()).isEqualTo(Level.DEBUG);
+          assertThat(e.getFormattedMessage()).startsWith("upload:");
+        });
+  }
+
+  private ListAppender<ILoggingEvent> attachAppender() {
+    val appender = new ListAppender<ILoggingEvent>();
+    appender.start();
+    logger().addAppender(appender);
+    return appender;
+  }
+
+  private void detachAppender(ListAppender<ILoggingEvent> appender) {
+    logger().detachAppender(appender);
+    appender.stop();
+  }
+
+  private Logger logger() {
+    return (Logger) LoggerFactory.getLogger(Soht2Service.class);
   }
 
   @Test

@@ -112,4 +112,43 @@ class Soht2ServerConfigTest {
     val config = new Binder(source).bind("soht2.server", Soht2ServerConfig.class).get();
     assertThat(config.getCors().getAllowedOrigins()).containsExactly("http://localhost:5173");
   }
+
+  @Test
+  void history_default() {
+    val history = new Soht2ServerConfig().getHistory();
+    assertThat(history.getQueueCapacity()).isEqualTo(1024);
+    assertThat(history.getDrainTimeout()).isEqualTo(Duration.ofSeconds(10));
+  }
+
+  @Test
+  void history_binding() {
+    val source =
+        new MapConfigurationPropertySource(
+            Map.of(
+                "soht2.server.history.queue-capacity", "512",
+                "soht2.server.history.drain-timeout", "PT3S"));
+    val config = new Binder(source).bind("soht2.server", Soht2ServerConfig.class).get();
+    assertThat(config.getHistory().getQueueCapacity()).isEqualTo(512);
+    assertThat(config.getHistory().getDrainTimeout()).isEqualTo(Duration.ofSeconds(3));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"0", "-1"})
+  void afterPropertiesSet_nonPositive_queueCapacity(String value) {
+    val config = validConfig();
+    config.getHistory().setQueueCapacity(Integer.parseInt(value));
+    assertThatIllegalArgumentException()
+        .isThrownBy(config::afterPropertiesSet)
+        .withMessageContaining("soht2.server.history.queue-capacity");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"PT0S", "-PT1S"})
+  void afterPropertiesSet_nonPositive_drainTimeout(String value) {
+    val config = validConfig();
+    config.getHistory().setDrainTimeout(Duration.parse(value));
+    assertThatIllegalArgumentException()
+        .isThrownBy(config::afterPropertiesSet)
+        .withMessageContaining("soht2.server.history.drain-timeout");
+  }
 }

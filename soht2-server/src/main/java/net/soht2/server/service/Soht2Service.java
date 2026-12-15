@@ -52,7 +52,7 @@ public class Soht2Service {
   private final Map<UUID, ServerConnection> connections = new ConcurrentHashMap<>();
   private final Soht2ServerConfig soht2ServerConfig;
   private final Soht2UserService soht2UserService;
-  private final Soht2HistoryService soht2HistoryService;
+  private final Soht2HistoryWriter soht2HistoryWriter;
 
   /**
    * Opens a new SOHT2 connection and adds it to the connection pool.
@@ -63,7 +63,7 @@ public class Soht2Service {
    * @return the same {@link Soht2Connection} object that was provided as input
    */
   public ServerConnection open(Soht2Connection soht2, Authentication authentication) {
-    log.info("open: soht2={}", soht2);
+    log.debug("open: soht2={}", soht2);
     val connection =
         ServerConnection.builder()
             .soht2(soht2)
@@ -84,7 +84,7 @@ public class Soht2Service {
    */
   public void close(UUID id) {
     ofNullable(connections.get(id))
-        .map(peek(sc -> log.info("close: soht2={}", sc.soht2())))
+        .map(peek(sc -> log.debug("close: soht2={}", sc.soht2())))
         .ifPresent(ServerConnection::close);
   }
 
@@ -97,7 +97,7 @@ public class Soht2Service {
    *     connection is found
    */
   public Optional<Soht2Connection> get(UUID id, Authentication authentication) {
-    log.info("get: id={}, authentication={}", id, authentication);
+    log.debug("get: id={}, authentication={}", id, authentication);
     return ofNullable(connections.get(id))
         .map(sc -> updateConnectionWithUser(sc, authentication))
         .map(ServerConnection::soht2);
@@ -112,7 +112,7 @@ public class Soht2Service {
    * @return a collection of {@link Soht2Connection} objects representing all active connections
    */
   public Collection<Soht2Connection> list(Authentication authentication) {
-    log.info("list: authentication={}", authentication);
+    log.debug("list: authentication={}", authentication);
     val cu = getCurrentUser(authentication).orElse(EMPTY_CU);
 
     val usernames =
@@ -177,8 +177,14 @@ public class Soht2Service {
           }
         })
         .recover(SocketTimeoutException.class, e -> EMPTY)
+        .recover(
+            SocketException.class,
+            e -> {
+              // an expected connection reset; the tunnel recovers silently
+              log.debug("exchange: id={} - {}", id, e.toString());
+              return EMPTY;
+            })
         .onFailure(e -> log.error("exchange: id={} - {}", id, e.toString()))
-        .recover(SocketException.class, e -> EMPTY)
         .andThenTry(bytes ->
             Optional.of(bytes)
                 .filter(v -> log.isTraceEnabled())
@@ -219,7 +225,12 @@ public class Soht2Service {
               .get();
         })
         .map(sc -> (Void) null)
-        .onFailure(e -> log.warn("upload: id={}, seq={} - {}", id, seq, e.toString()));
+        .onFailure(e -> {
+          // a closed connection or a target failure is expected; only warn on the unexpected
+          if (e instanceof ResponseStatusException rse && rse.getStatusCode().value() == 410)
+            log.debug("upload: id={}, seq={} - {}", id, seq, e.toString());
+          else log.warn("upload: id={}, seq={} - {}", id, seq, e.toString());
+        });
   }
 
   /**
@@ -497,7 +508,7 @@ public class Soht2Service {
             .withClosedAt(LocalDateTime.now(ZoneId.systemDefault()))
             .withBytesExchanged(connection.bytesRead(), connection.bytesWritten());
     connections.remove(soht2.id());
-    if (soht2ServerConfig.isEnableHistory()) soht2HistoryService.addHistory(soht2);
+    if (soht2ServerConfig.isEnableHistory()) soht2HistoryWriter.enqueue(soht2);
   }
 
   private static String connectionIdMsg(UUID connectionId, String... msg) {

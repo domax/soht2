@@ -85,6 +85,9 @@ public class Soht2ServerConfig implements InitializingBean {
   /** Whether to enable gathering the connection history. */
   private boolean enableHistory = true;
 
+  /** Properties for the asynchronous connection history writer. */
+  private History history = new History();
+
   @Override
   public void afterPropertiesSet() {
     log.debug("afterPropertiesSet: {}", this);
@@ -104,6 +107,13 @@ public class Soht2ServerConfig implements InitializingBean {
     Assert.isTrue(
         maxRequestSize != null && maxRequestSize.toBytes() > 0,
         "soht2.server.max-request-size must be positive");
+    Assert.isTrue(
+        history.getQueueCapacity() > 0, "soht2.server.history.queue-capacity must be positive");
+    Assert.isTrue(
+        history.getDrainTimeout() != null
+            && !history.getDrainTimeout().isZero()
+            && !history.getDrainTimeout().isNegative(),
+        "soht2.server.history.drain-timeout must be positive");
   }
 
   /**
@@ -134,6 +144,22 @@ public class Soht2ServerConfig implements InitializingBean {
 
     /** The interval at which the server checks for abandoned connections. */
     private Duration checkInterval = Duration.ofSeconds(5);
+  }
+
+  /**
+   * Properties for the asynchronous connection history writer.
+   *
+   * <p>History records are buffered in a bounded queue and persisted by a single writer thread, so
+   * closing a connection never waits for database I/O.
+   */
+  @Data
+  public static class History {
+
+    /** The maximum number of history records buffered while waiting to be persisted. */
+    private int queueCapacity = 1024;
+
+    /** The time allowed to drain buffered history records during server shutdown. */
+    private Duration drainTimeout = Duration.ofSeconds(10);
   }
 
   /** Cross-origin (CORS) access settings. */

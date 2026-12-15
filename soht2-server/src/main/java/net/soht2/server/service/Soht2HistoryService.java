@@ -63,7 +63,7 @@ public class Soht2HistoryService {
                 .bytesWritten(connection.bytesWritten())
                 .build())
         .mapTry(historyEntityRepository::save)
-        .onSuccess(v -> log.info("addHistory: {}", v))
+        .onSuccess(v -> log.debug("addHistory: {}", v))
         .onFailure(e -> log.error("addHistory: {}", e.toString()));
   }
 

@@ -96,7 +96,7 @@ class ConnectionControllerTest {
       val sohtConnection =
           Soht2Connection.builder()
               .user(Soht2User.builder().username("system").build())
-              .clientHost("localhost")
+              .clientHost("203.0.113.7")
               .targetHost("targetHost")
               .targetPort(12345)
               .build();
@@ -114,6 +114,10 @@ class ConnectionControllerTest {
           .perform(
               post("/api/connection")
                   .with(csrf())
+                  .with(request -> {
+                    request.setRemoteAddr("203.0.113.7");
+                    return request;
+                  })
                   .queryParam("host", "targetHost")
                   .queryParam("port", "12345"))
           .andExpect(status().isOk())
