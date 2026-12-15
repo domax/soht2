@@ -245,9 +245,14 @@ public class Soht2Service {
         .map(sc -> (Void) null)
         .onFailure(e -> {
           // a closed connection or a target failure is expected; only warn on the unexpected
-          if (e instanceof ResponseStatusException rse && rse.getStatusCode().value() == 410)
-            log.debug("upload: id={}, seq={} - {}", id, seq, e.toString());
-          else log.warn("upload: id={}, seq={} - {}", id, seq, e.toString());
+          (e instanceof ResponseStatusException rse && rse.getStatusCode().value() == 410
+                  ? log.atDebug()
+                  : log.atWarn())
+              .setMessage("upload: id={}, seq={} - {}")
+              .addArgument(id)
+              .addArgument(seq)
+              .addArgument(e::toString)
+              .log();
         });
   }
 

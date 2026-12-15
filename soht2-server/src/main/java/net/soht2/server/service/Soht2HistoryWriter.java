@@ -109,7 +109,7 @@ public class Soht2HistoryWriter {
     try {
       while (!queue.isEmpty() && System.nanoTime() < deadline) {
         val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
-        val pollMs = (int) Math.max(1, Math.min(IDLE_POLL_MS, remainingMs));
+        val pollMs = (int) Math.clamp(remainingMs, 1, IDLE_POLL_MS);
         val soht2 = queue.poll(pollMs, TimeUnit.MILLISECONDS);
         if (soht2 != null) persist(soht2);
       }
