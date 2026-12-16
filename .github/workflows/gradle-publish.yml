@@ -41,7 +41,7 @@ jobs:
         cache-dependency-path: soht2-ui/package-lock.json
 
     - name: Build with Gradle
-      run: gradle build
+      run: gradle build --scan
 
     # The USERNAME and TOKEN need to correspond to the credentials environment variables used in
     # the publishing section of your build.gradle
