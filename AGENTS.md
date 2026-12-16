@@ -8,18 +8,24 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
 - `soht2-common` — shared library: DTOs, compression, utilities (used by client and server).
 - `soht2-server` — Spring Boot 4.1 server: receives tunnel requests, forwards them to remote hosts.
   Uses Spring Security, Data JPA + H2 (file DB), Flyway, Caffeine cache, springdoc OpenAPI,
-  Thymeleaf. Defaults: `src/main/resources/application.yaml`; release/runtime overrides are 
+  Thymeleaf. Defaults: `src/main/resources/application.yaml`; release/runtime overrides are
   typically provided via external `application-server.yaml` next to the JAR (see root `README.md`).
+  Only the actuator `health` endpoint is exposed anonymously; other actuator endpoints require
+  `ADMIN`. CORS is disabled unless `soht2.server.cors.allowed-origins` lists the origin.
 - `soht2-client` — Spring Boot 4.1 client: opens local ports, tunnels through the server over HTTP.
   Defaults: `src/main/resources/application.yaml`; release/runtime overrides are typically provided
-  via external `application-client.yaml` next to the JAR (see root `README.md`). The default `duplex`
-  transport uses separate upload/download HTTP lanes; `simple` remains available for proxies that
-  cannot hold long-lived requests, and the client falls back to it when an older server lacks duplex.
-- `soht2-ui` — React 19 + TypeScript 5 (Vite) admin UI. `npm run build` also deploys: copies `dist/`
-  to `soht2-server/src/main/resources/public/` and moves `index.html` to
-  `soht2-server/src/main/resources/templates/index.html` (served by Thymeleaf server). Gradle wires
-  `server build` after `ui build` (root `build.gradle`). The Thymeleaf `index.html` template injects
-  `window.__CONTEXT_PATH__` and `window.__SWAGGER_URL__`
+  via external `application-client.yaml` next to the JAR (see root `README.md`). The default
+  `duplex` transport uses separate upload/download HTTP lanes; `simple` remains available for
+  proxies that cannot hold long-lived requests, and the client falls back to it when an older server
+  lacks duplex.
+  Apache HttpClient 5 is the only HTTP transport, customized in `config/HttpClientConfig` for every
+  mode (direct, proxy, SSL verification disabled); the app writes a PID file (`spring.pid.file`,
+  default `./soht2-client.pid`).
+- `soht2-ui` — React 19 + TypeScript 5 (Vite) admin UI with MUI and react-router. `npm run build`
+  also deploys: copies `dist/` to `soht2-server/src/main/resources/public/` and moves `index.html`
+  to `soht2-server/src/main/resources/templates/index.html` (served by Thymeleaf server). Gradle
+  wires `server build` after `ui build` (root `build.gradle`). The Thymeleaf `index.html` template
+  injects `window.__CONTEXT_PATH__` and `window.__SWAGGER_URL__`
   (set by `IndexController`), which the UI reads for its router basename and API base URL;
   `IndexController` also serves the SPA fallback routes (`/`, `/login`, `/admin`, `/user`).
 
@@ -69,12 +75,27 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
 - API auth is HTTP Basic; roles are `USER` and `ADMIN` (see `SecurityConfig`,
   `UserEntity.ROLE_ADMIN`). Browser requests use CSRF protection; tunnel requests must preserve
   `X-SOHT2-Client: soht2-client` so the server can distinguish the client transport.
+- Duplex protocol constants (header names `X-SOHT2-Transport` / `X-SOHT2-Seq` / `X-SOHT2-EOS`,
+  `upload`/`download` path suffixes, `TransportType` enum) live in
+  `soht2-common/src/main/java/net/soht2/common/dto/Soht2Protocol.java`; both sides import them, so
+  change them there, never as string literals.
+- Server-side HTTP errors are raised through `ExceptionHelper` factory methods (e.g. `gone`,
+  `conflict`, `contentTooLarge`) so responses stay consistent; connection history is persisted
+  best-effort off the close path via the async `Soht2HistoryWriter` (bounded queue, drops records
+  with a warning when full).
+- UI code follows a fixed layout: typed API client and DTOs in `src/api/soht2Api.ts`,
+  cross-component notifications as custom events in `src/api/appEvents.ts`, lazy-loaded pages in
+  `src/pages/`, MUI components in `src/components/` and `src/controls/`.
 - The server enables virtual threads because duplex downloads may be held while waiting for remote
   data (`soht2-server/src/main/resources/application.yaml`).
 - Non-trivial changes follow the OpenSpec workflow in `.github/copilot-instructions.md`: plan with
   `/opsx-propose` or `/opsx-update`, implement with `/opsx-apply`, and archive with
-  `/opsx-archive`. Approved changes include `proposal.md`, `specs/`, `tasks.md`, and `design.md`
-  when architectural decisions are needed; implementation follows `tasks.md` in order.
+  `/opsx-archive` (plus `/opsx-explore` and `/opsx-sync` for exploration and spec syncing; prompts
+  and matching skills live in `.github/prompts/` and `.github/skills/`). Approved changes include
+  `proposal.md`, `specs/`, `tasks.md`, and `design.md` when architectural decisions are needed;
+  implementation follows `tasks.md` in order. Completed changes move to `openspec/changes/archive/`
+  and their capabilities are reflected in `openspec/specs/` (e.g. `tunnel-transport`,
+  `csrf-protection`, `connection-history`).
 - README docs: root README for config reference; `doc/tips-server.md`, `doc/tips-client.md` for
   tips.
 - Change admin password right after first server start; never commit H2 DB files (`soht2.mv.db`,
