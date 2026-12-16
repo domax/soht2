@@ -40,7 +40,7 @@ function check_java() {
     echo >&2 "Java version is ${JAVA_VER}, which is less than 21."
     exit $ERR_JAVA_VER
   fi
-  JAVA_OPTS="${JAVA_OPTS:--Xmx256m -server -Djava.awt.headless=true} -Dspring.pid.file=${PID_FILE}"
+  JAVA_OPTS="${JAVA_OPTS:--Xmx1g -server -Djava.awt.headless=true} -Dspring.pid.file=${PID_FILE}"
 }
 
 # ------------------------------------------------------

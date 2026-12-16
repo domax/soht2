@@ -36,7 +36,7 @@ Create an environment file `/opt/soht2/soht2-server.env` with the following cont
 where you need to replace the `SOHT2_SERVER_*` variables with your actual values:
 
 ```shell
-JAVA_OPTS="-Xmx256m -server -Djava.awt.headless=true"     # Java options for the SOHT2 server
+JAVA_OPTS="-Xmx1g -server -Djava.awt.headless=true"       # Java options for the SOHT2 server
 SOHT2_SERVER_DATABASEPATH="/opt/soht2/soht2"              # Path to the database file
 SOHT2_SERVER_OPENAPISERVERURL="https://soht2.example.com" # Public URL of the SOHT2 server
 SOHT2_SERVER_ADMINUSERNAME="admin"                        # Username for the admin user
