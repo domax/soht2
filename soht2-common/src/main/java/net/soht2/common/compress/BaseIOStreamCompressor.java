@@ -40,7 +40,11 @@ abstract class BaseIOStreamCompressor implements Compressor {
         if (total > maxBytes) throw new DecompressedSizeExceededException(maxBytes);
         outputStream.write(chunk, 0, n);
       }
-      log.trace("decompress: data.length: {}, decompressed.length={}", data.length, total);
+      log.trace(
+          "decompress: data.length: {}, maxBytes={}, decompressed.length={}",
+          data.length,
+          maxBytes,
+          total);
       return outputStream.toByteArray();
     }
   }
