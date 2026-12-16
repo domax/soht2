@@ -7,6 +7,7 @@ import static net.soht2.common.util.AuxUtil.readAvailable;
 
 import io.vavr.control.Try;
 import jakarta.annotation.PreDestroy;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -113,8 +114,13 @@ public class ConnectionService {
                 .setMessage("stopConnections: listeners not stopped - {}")
                 .addArgument(e::toString)
                 .log());
-    sessions.keySet().forEach(soht2Client::close);
-    sessions.clear();
+    sessions.values().stream()
+        .filter(state -> closeLocalSession(state, "shutdown", new IOException("Client stopped")))
+        .map(state -> state.connection.id())
+        // All closeLocalSession should be done before closing the server connections,
+        // so that the download lane is released and the server can close the connection.
+        .toList()
+        .forEach(soht2Client::close);
   }
 
   /**
@@ -204,7 +210,7 @@ public class ConnectionService {
    */
   void serve(HostProperties host, Socket socket) {
     try (socket) {
-      socket.setSoTimeout((int) soht2ClientProperties.getSocketReadTimeout().toMillis());
+      socket.setSoTimeout(socketTimeoutMillis(soht2ClientProperties.getSocketReadTimeout()));
       socket.setKeepAlive(true);
       socket.setTcpNoDelay(true);
 
@@ -220,7 +226,8 @@ public class ConnectionService {
       sessions.put(state.connection.id(), state);
       log.debug("serve: connection={}", state.connection);
 
-      if (isDuplex(opened)) duplex(state);
+      if (!isRunning.get()) closeSession(state, "shutdown", new IOException("Client stopped"));
+      else if (isDuplex(opened)) duplex(state);
       else exchange(state);
     } catch (Exception e) {
       log.atError().setMessage("serve: {}").addArgument(e::toString).setCause(e).log();
@@ -233,48 +240,72 @@ public class ConnectionService {
    *
    * @param state the session state containing connection and I/O streams
    */
+  @SuppressWarnings({"java:S3776", "java:S1141"})
   void exchange(SessionState state) {
     val connectionId = state.connection.id();
-    val readSize = new AtomicInteger();
-    val writeSize = new AtomicInteger();
     val bufferSize = (int) soht2ClientProperties.getReadBufferSize().toBytes();
     val buffer = new byte[bufferSize];
+    var readTimeout = socketTimeoutMillis(soht2ClientProperties.getSocketReadTimeout());
+    var appliedTimeout = -1;
 
     while (sessions.containsKey(connectionId)) {
-      readSize.set(0);
-      writeSize.set(0);
+      try {
+        val waitMillis = simpleWaitMillis(state, readTimeout);
+        if (state.socket != null && appliedTimeout != waitMillis) {
+          state.socket.setSoTimeout(waitMillis);
+          appliedTimeout = waitMillis;
+        }
 
-      Try.of(() -> readAvailable(state.in, buffer, state.in.read(buffer)))
-          .filter(bufferLen -> bufferLen >= 0, () -> new SocketException(ERR_CONN_RESET))
-          .recover(SocketTimeoutException.class, 0)
-          .andThen(readSize::set)
-          .flatMap(bufferLen ->
-              soht2Client.exchange(
-                  connectionId,
-                  state.host.getCompression(),
-                  bufferLen < bufferSize ? Arrays.copyOf(buffer, bufferLen) : buffer))
-          .flatMapTry(bytes ->
-              Optional.of(bytes)
-                  .filter(b -> b.length > 0)
-                  .map(b -> Try.run(() -> state.out.write(b)).andThenTry(state.out::flush))
-                  .orElse(Try.success(null))
-                  .andThenTry(v -> writeSize.set(bytes.length)))
-          .andThenTry(() -> delay(state, readSize.get() == 0 && writeSize.get() == 0))
-          .recoverWith(
-              SocketException.class,
-              // Message "Connection reset" is expected in 2 cases:
-              // 1. The OS resets the socket connection.
-              // 2. This loop is interrupted by throwing a SocketException above.
-              // Message "Idle timeout" is thrown when the idle TTL is exceeded.
-              e ->
-                  ERR_CONN_RESET.equals(e.getMessage()) || "Idle timeout".equals(e.getMessage())
-                      ? Try.failure(e)
-                      : Try.success(null))
-          .onFailure(e -> {
-            sessions.remove(connectionId);
-            soht2Client.close(connectionId);
-          });
+        final int readSize =
+            Try.of(() -> readAvailable(state.in, buffer, state.in.read(buffer)))
+                .recover(SocketTimeoutException.class, 0)
+                .filter(size -> size >= 0, () -> new EOFException("Local end-of-stream"))
+                .get();
+
+        if (!sessions.containsKey(connectionId)) break;
+        val response =
+            soht2Client
+                .exchange(
+                    connectionId,
+                    state.host.getCompression(),
+                    readSize < bufferSize ? Arrays.copyOf(buffer, readSize) : buffer)
+                .get();
+        if (response.length > 0) {
+          state.out.write(response);
+          state.out.flush();
+        }
+        readTimeout = nextSimpleReadTimeout(state, readSize, response.length);
+        checkIdleTimeout(state);
+      } catch (Exception e) {
+        closeSession(state, "exchange", e);
+      }
     }
+  }
+
+  int nextSimpleReadTimeout(SessionState state, int uploaded, int downloaded) {
+    val base = socketTimeoutMillis(soht2ClientProperties.getSocketReadTimeout());
+    if (uploaded > 0 || downloaded > 0) {
+      state.emptyExchangeCount.set(0);
+      state.lastTrafficNanos.set(System.nanoTime());
+      return downloaded > 0 ? 1 : base;
+    }
+    val delay = pollStrategy.getDelay(state.emptyExchangeCount.getAndIncrement());
+    val delayMillis = delay.isZero() ? 0 : socketTimeoutMillis(delay);
+    return (int) Math.min(Integer.MAX_VALUE, (long) base + delayMillis);
+  }
+
+  @SuppressWarnings("java:S3358")
+  static int socketTimeoutMillis(Duration duration) {
+    return duration.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) >= 0
+        ? Integer.MAX_VALUE
+        : (int) Math.max(1, duration.isNegative() ? 0 : duration.toMillis());
+  }
+
+  int simpleWaitMillis(SessionState state, int requestedMillis) {
+    val idleTimeout = soht2ClientProperties.getDisconnectOnIdleTimeout();
+    if (idleTimeout.isZero()) return requestedMillis;
+    val elapsed = Duration.ofNanos(System.nanoTime() - state.lastTrafficNanos.get());
+    return Math.min(requestedMillis, socketTimeoutMillis(idleTimeout.minus(elapsed)));
   }
 
   /**
@@ -386,41 +417,32 @@ public class ConnectionService {
   }
 
   /**
-   * Closes a duplex session exactly once: removes the session (which stops both loops), closes the
-   * local socket (which unblocks the upload loop), and closes the server connection (which releases
-   * a held download), unless the server has already closed it.
+   * Closes a session exactly once: removes the session (which stops its loops), closes the local
+   * socket (which unblocks a local read), and closes the server connection (which releases a held
+   * download), unless the server has already closed it.
    */
   private void closeSession(SessionState state, String lane, Throwable cause) {
+    if (closeLocalSession(state, lane, cause)
+        && !(cause instanceof ServerClosedException
+            || cause instanceof HttpClientErrorException.Gone))
+      soht2Client.close(state.connection.id());
+  }
+
+  private boolean closeLocalSession(SessionState state, String lane, Throwable cause) {
     val connectionId = state.connection.id();
-    if (sessions.remove(connectionId) == null) return;
+    if (sessions.remove(connectionId) == null) return false;
     log.atInfo()
-        .setMessage("closeSession: id={}, lane={} - {}")
+        .setMessage("closeLocalSession: id={}, lane={} - {}")
         .addArgument(connectionId::toString)
         .addArgument(lane)
         .addArgument(() -> ofNullable(cause.getMessage()).orElseGet(cause::toString))
         .log();
-    ofNullable(state.socket).ifPresent(socket -> Try.run(socket::close));
-    if (!(cause instanceof ServerClosedException || cause instanceof HttpClientErrorException.Gone))
-      soht2Client.close(connectionId);
-  }
-
-  @SneakyThrows
-  private void delay(SessionState state, boolean isEmptyExchange) {
-    if (isEmptyExchange) {
-      val delay = pollStrategy.getDelay(state.emptyExchangeCount.getAndIncrement());
-      if (!delay.isZero()) {
-        log.atDebug()
-            .setMessage("delay: id={} - {}")
-            .addArgument(state.connection::id)
-            .addArgument(delay::toString)
-            .log();
-        Thread.sleep(delay.toMillis());
-      }
-      checkIdleTimeout(state);
-    } else {
-      state.emptyExchangeCount.set(0);
-      state.lastTrafficNanos.set(System.nanoTime());
-    }
+    ofNullable(state.socket)
+        .ifPresent(socket ->
+            Try.run(socket::close)
+                .onFailure(e ->
+                    log.warn("closeLocalSession: id={} - local close failed", connectionId, e)));
+    return true;
   }
 
   /**

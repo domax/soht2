@@ -13,6 +13,8 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.vavr.control.Try;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.ConnectException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -20,12 +22,14 @@ import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -41,13 +45,18 @@ import net.soht2.common.compress.CompressionType;
 import net.soht2.common.dto.Soht2Connection;
 import net.soht2.common.dto.Soht2Protocol.TransportType;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 @SpringBootTest(classes = ConnectionService.class)
@@ -159,6 +168,47 @@ class ConnectionServiceTest {
     verify(soht2Client, times(2)).open(host.getRemoteHost(), host.getRemotePort());
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"eof", "read", "write", "flush", "output-timeout", "http", "gone"})
+  void simple_failuresCloseOnce(String failure) throws Exception {
+    val input = mock(InputStream.class);
+    val output = mock(OutputStream.class);
+    val socket = mock(Socket.class);
+    when(input.read(any(byte[].class))).thenReturn("eof".equals(failure) ? -1 : 1);
+    if ("read".equals(failure))
+      when(input.read(any(byte[].class))).thenThrow(new SocketException("Socket closed elsewhere"));
+    if ("write".equals(failure))
+      doThrow(new SocketException("Broken pipe")).when(output).write(any(byte[].class));
+    if ("flush".equals(failure)) doThrow(new SocketException("Output closed")).when(output).flush();
+    if ("output-timeout".equals(failure))
+      doThrow(new SocketTimeoutException("Output timed out")).when(output).write(any(byte[].class));
+    Try<byte[]> response = Try.success(new byte[] {1});
+    if ("http".equals(failure)) response = Try.failure(new IllegalStateException("HTTP failed"));
+    if ("gone".equals(failure))
+      response =
+          Try.failure(
+              HttpClientErrorException.create(
+                  HttpStatus.GONE, "Gone", HttpHeaders.EMPTY, bytesEmpty, null));
+    doReturn(response).when(soht2Client).exchange(eq(soht2.id()), any(), any());
+    val state =
+        ConnectionService.SessionState.builder()
+            .host(host)
+            .connection(soht2)
+            .socket(socket)
+            .in(input)
+            .out(output)
+            .build();
+    sessionStates().put(soht2.id(), state);
+
+    connectionService.exchange(state);
+
+    assertThat(connectionService.isSessionClosed(soht2.id())).isTrue();
+    verify(socket, times(1)).close();
+    verify(soht2Client, times("gone".equals(failure) ? 0 : 1)).close(soht2.id());
+    verify(soht2Client, times("eof".equals(failure) || "read".equals(failure) ? 0 : 1))
+        .exchange(eq(soht2.id()), any(), any());
+  }
+
   @Test
   @Order(3)
   void stopConnections_releasesPortForRestart() throws Exception {
@@ -169,6 +219,45 @@ class ConnectionServiceTest {
     startAndAwait();
     try (val ignored = new Socket("localhost", host.getLocalPort())) {
       await().until(() -> !connectionService.isSessionClosed(soht2.id()));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void simple_localClosePrecedesHeldDeleteAndShutdownDoesNotDuplicate(boolean shutdown)
+      throws Exception {
+    val cleanupStarted = new CountDownLatch(1);
+    val releaseCleanup = new CountDownLatch(1);
+    doReturn(
+            shutdown
+                ? Try.success(bytesEmpty)
+                : Try.failure(new IllegalStateException("HTTP failed")))
+        .when(soht2Client)
+        .exchange(any(UUID.class), any(), any());
+    doAnswer(
+            inv -> {
+              cleanupStarted.countDown();
+              assertThat(releaseCleanup.await(5, TimeUnit.SECONDS)).isTrue();
+              return Try.success(null);
+            })
+        .when(soht2Client)
+        .close(soht2.id());
+    startAndAwait();
+    CompletableFuture<Void> stopped = CompletableFuture.completedFuture(null);
+    try (val socket = new Socket("localhost", host.getLocalPort())) {
+      socket.setSoTimeout(2000);
+      if (shutdown) {
+        await().until(() -> !connectionService.isSessionClosed(soht2.id()));
+        stopped = CompletableFuture.runAsync(connectionService::stopConnections);
+      }
+      assertThat(cleanupStarted.await(2, TimeUnit.SECONDS)).isTrue();
+      assertThat(socket.getInputStream().read()).isEqualTo(-1);
+      assertThat(connectionService.isSessionClosed(soht2.id())).isTrue();
+      connectionService.stopConnections();
+      verify(soht2Client, times(1)).close(soht2.id());
+    } finally {
+      releaseCleanup.countDown();
+      stopped.get(2, TimeUnit.SECONDS);
     }
   }
 
@@ -482,18 +571,174 @@ class ConnectionServiceTest {
   }
 
   @SuppressWarnings("unchecked")
-  private Socket sessionSocket() {
+  private Map<UUID, ConnectionService.SessionState> sessionStates() {
     val sessions =
         (Map<UUID, ConnectionService.SessionState>)
             ReflectionTestUtils.getField(connectionService, "sessions");
+    assertThat(sessions).isNotNull();
+    return sessions;
+  }
+
+  private Socket sessionSocket() {
+    val sessions = sessionStates();
     assertThat(sessions).isNotNull().containsKey(soht2.id());
     return sessions.get(soht2.id()).socket;
+  }
+
+  @Test
+  void simple_idleWaitIsCappedAndOnlyTrafficRefreshesIt() {
+    val state =
+        ConnectionService.SessionState.builder()
+            .host(host)
+            .connection(soht2)
+            .in(InputStream.nullInputStream())
+            .out(OutputStream.nullOutputStream())
+            .build();
+    soht2ClientProperties.setDisconnectOnIdleTimeout(Duration.ofMillis(200));
+    val lastTraffic = System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(100);
+    state.lastTrafficNanos.set(lastTraffic);
+    assertThat(connectionService.simpleWaitMillis(state, 1000)).isBetween(1, 100);
+    connectionService.nextSimpleReadTimeout(state, 0, 0);
+    assertThat(state.lastTrafficNanos.get()).isEqualTo(lastTraffic);
+    connectionService.nextSimpleReadTimeout(state, 1, 0);
+    assertThat(state.lastTrafficNanos.get()).isGreaterThan(lastTraffic);
+    assertThat(state.emptyExchangeCount.get()).isZero();
+    state.lastTrafficNanos.set(System.nanoTime() - TimeUnit.SECONDS.toNanos(1));
+    assertThat(connectionService.simpleWaitMillis(state, 1000)).isEqualTo(1);
+    soht2ClientProperties.setDisconnectOnIdleTimeout(Duration.ZERO);
+    assertThat(connectionService.simpleWaitMillis(state, 1000)).isEqualTo(1000);
+  }
+
+  @SuppressWarnings({"java:S2925", "BusyWait"})
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void simple_oneWayTrafficKeepsSessionAlive(boolean upload) throws Exception {
+    soht2ClientProperties.setDisconnectOnIdleTimeout(Duration.ofMillis(200));
+    val active = new AtomicBoolean(true);
+    doAnswer(
+            inv -> {
+              Thread.sleep(20);
+              return Try.success(!upload && active.get() ? new byte[] {1} : bytesEmpty);
+            })
+        .when(soht2Client)
+        .exchange(any(UUID.class), any(), any());
+    startAndAwait();
+    try (val socket = new Socket("localhost", host.getLocalPort())) {
+      await().until(() -> !connectionService.isSessionClosed(soht2.id()));
+      val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(600);
+      while (System.nanoTime() < until) {
+        if (upload) socket.getOutputStream().write(1);
+        Thread.sleep(30);
+        assertThat(connectionService.isSessionClosed(soht2.id())).isFalse();
+      }
+      active.set(false);
+      await()
+          .atMost(Duration.ofSeconds(1))
+          .until(() -> connectionService.isSessionClosed(soht2.id()));
+    } finally {
+      active.set(false);
+    }
+  }
+
+  @Test
+  void simple_shutdownClosesAllLocalSocketsBeforeFirstDeleteCompletes() throws Exception {
+    val second =
+        Soht2Connection.builder()
+            .targetHost(host.getRemoteHost())
+            .targetPort(host.getRemotePort())
+            .build();
+    doReturn(Try.success(new OpenResult(soht2, false)), Try.success(new OpenResult(second, false)))
+        .when(soht2Client)
+        .open(anyString(), anyInt());
+    doReturn(Try.success(bytesEmpty)).when(soht2Client).exchange(any(UUID.class), any(), any());
+    val cleanupStarted = new CountDownLatch(1);
+    val releaseCleanup = new CountDownLatch(1);
+    doAnswer(
+            inv -> {
+              cleanupStarted.countDown();
+              assertThat(releaseCleanup.await(5, TimeUnit.SECONDS)).isTrue();
+              return Try.success(null);
+            })
+        .when(soht2Client)
+        .close(any(UUID.class));
+    startAndAwait();
+    CompletableFuture<Void> stopped = CompletableFuture.completedFuture(null);
+    try (val firstSocket = new Socket("localhost", host.getLocalPort());
+        val secondSocket = new Socket("localhost", host.getLocalPort())) {
+      firstSocket.setSoTimeout(1000);
+      secondSocket.setSoTimeout(1000);
+      await().until(() -> sessionStates().size() == 2);
+      stopped = CompletableFuture.runAsync(connectionService::stopConnections);
+      assertThat(cleanupStarted.await(2, TimeUnit.SECONDS)).isTrue();
+      assertThat(firstSocket.getInputStream().read()).isEqualTo(-1);
+      assertThat(secondSocket.getInputStream().read()).isEqualTo(-1);
+      assertThat(sessionStates()).isEmpty();
+    } finally {
+      releaseCleanup.countDown();
+      stopped.get(2, TimeUnit.SECONDS);
+    }
+    verify(soht2Client, times(1)).close(soht2.id());
+    verify(soht2Client, times(1)).close(second.id());
   }
 
   private void openDuplex() {
     doReturn(Try.success(new OpenResult(soht2, true)))
         .when(soht2Client)
         .open(anyString(), anyInt());
+  }
+
+  @Test
+  void simple_readBudgetsFollowActivityAndRemainFinite() {
+    val state =
+        ConnectionService.SessionState.builder()
+            .host(host)
+            .connection(soht2)
+            .in(InputStream.nullInputStream())
+            .out(OutputStream.nullOutputStream())
+            .build();
+    val timeout = soht2ClientProperties.getSocketReadTimeout();
+    try {
+      soht2ClientProperties.setSocketReadTimeout(Duration.ofMillis(100));
+      assertThat(connectionService.nextSimpleReadTimeout(state, 0, 1)).isEqualTo(1);
+      assertThat(connectionService.nextSimpleReadTimeout(state, 1, 0)).isEqualTo(100);
+      assertThat(connectionService.nextSimpleReadTimeout(state, 0, 0)).isGreaterThanOrEqualTo(100);
+      assertThat(state.emptyExchangeCount.get()).isEqualTo(1);
+      assertThat(connectionService.nextSimpleReadTimeout(state, 0, 1)).isEqualTo(1);
+      assertThat(state.emptyExchangeCount.get()).isZero();
+      soht2ClientProperties.setSocketReadTimeout(Duration.ofSeconds(Long.MAX_VALUE));
+      assertThat(connectionService.nextSimpleReadTimeout(state, 0, 0)).isEqualTo(Integer.MAX_VALUE);
+      assertThat(ConnectionService.socketTimeoutMillis(Duration.ZERO)).isEqualTo(1);
+      assertThat(ConnectionService.socketTimeoutMillis(Duration.ofNanos(1))).isEqualTo(1);
+      assertThat(ConnectionService.socketTimeoutMillis(Duration.ofSeconds(Long.MAX_VALUE)))
+          .isEqualTo(Integer.MAX_VALUE);
+    } finally {
+      soht2ClientProperties.setSocketReadTimeout(timeout);
+    }
+  }
+
+  @Test
+  void simple_activeDrainReadsInputAndEofWithoutExceedingPayloadLimit() throws Exception {
+    val input = mock(InputStream.class);
+    val output = mock(OutputStream.class);
+    val socket = mock(Socket.class);
+    val bufferSize = (int) soht2ClientProperties.getReadBufferSize().toBytes();
+    when(input.read(any(byte[].class))).thenReturn(bufferSize, 3, -1);
+    doReturn(Try.success(new byte[] {7})).when(soht2Client).exchange(eq(soht2.id()), any(), any());
+    val state =
+        ConnectionService.SessionState.builder()
+            .host(host)
+            .connection(soht2)
+            .socket(socket)
+            .in(input)
+            .out(output)
+            .build();
+    sessionStates().put(soht2.id(), state);
+    connectionService.exchange(state);
+    verify(soht2Client).exchange(eq(soht2.id()), any(), argThat(b -> b.length == bufferSize));
+    verify(soht2Client).exchange(eq(soht2.id()), any(), argThat(b -> b.length == 3));
+    verify(soht2Client, times(2)).exchange(eq(soht2.id()), any(), any());
+    verify(socket, times(1)).setSoTimeout(1);
+    verify(socket).close();
   }
 
   @SuppressWarnings("java:S2925")

@@ -5,8 +5,14 @@ import static io.vavr.API.unchecked;
 import static java.util.concurrent.CompletableFuture.supplyAsync;
 import static net.soht2.server.test.UTHelper.createBinData;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -14,8 +20,11 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.vavr.control.Try;
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -36,6 +45,8 @@ import net.soht2.server.test.EchoServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -45,6 +56,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.unit.DataSize;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -190,6 +202,112 @@ class Soht2ServiceTest {
       assertThat(concat(secondChunks)).isEqualTo(second);
       assertThat(firstChunks).allMatch(c -> c.length <= bufferSize);
       firstChunks.forEach(a -> secondChunks.forEach(b -> assertThat(a).isNotSameAs(b)));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void testExchange_finalBytesBeforeEof(boolean withData) throws Exception {
+    val body = withData ? createBinData(bufferSize * 3 + 123) : new byte[0];
+    val expected = new ByteArrayOutputStream();
+    if (withData) {
+      expected.writeBytes(
+          "HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+      expected.writeBytes(body);
+    }
+    try (val listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        val sc = openConnection("localhost", listener.getLocalPort());
+        val target = listener.accept()) {
+      val sent =
+          CompletableFuture.runAsync(() ->
+              Try.run(
+                      () -> {
+                        target.getOutputStream().write(expected.toByteArray());
+                        target.shutdownOutput();
+                      })
+                  .get());
+      val received = new ByteArrayOutputStream();
+      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      Try<byte[]> result;
+      do {
+        result = soht2Service.exchange(sc.soht2().id(), null, null);
+        if (result.isSuccess()) {
+          assertThat(result.get()).hasSizeLessThanOrEqualTo(bufferSize);
+          received.writeBytes(result.get());
+        }
+      } while (result.isSuccess() && System.nanoTime() < deadline);
+      assertGone(result);
+      sent.get(2, TimeUnit.SECONDS);
+      assertThat(received.toByteArray()).isEqualTo(expected.toByteArray());
+      assertThat(sc.isOpened()).isFalse();
+      assertThat(soht2Service.get(sc.soht2().id(), authentication)).isEmpty();
+    }
+  }
+
+  @Test
+  void testExchange_timeoutKeepsSessionUsable() throws Exception {
+    try (val listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        val sc = openConnection("localhost", listener.getLocalPort());
+        val target = listener.accept()) {
+      assertThat(soht2Service.exchange(sc.soht2().id(), null, null).get()).isEmpty();
+      assertThat(sc.isOpened()).isTrue();
+      val bytes = "after timeout".getBytes(StandardCharsets.US_ASCII);
+      target.getOutputStream().write(bytes);
+      assertThat(soht2Service.exchange(sc.soht2().id(), null, null).get()).isEqualTo(bytes);
+    }
+  }
+
+  private static void assertGone(Try<?> result) {
+    assertThat(result.isFailure()).isTrue();
+    assertThat(result.getCause())
+        .isInstanceOfSatisfying(
+            ResponseStatusException.class,
+            e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.GONE));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"write", "flush", "write-timeout"})
+  void testExchange_targetWriteFailureIsTerminal(String failure) throws Exception {
+    try (val listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        val sc = openConnection("localhost", listener.getLocalPort());
+        val ignored = listener.accept()) {
+      val output = mock(OutputStream.class);
+      if ("flush".equals(failure)) doThrow(new SocketException("Broken pipe")).when(output).flush();
+      else
+        doThrow(
+                "write-timeout".equals(failure)
+                    ? new SocketTimeoutException("Write timed out")
+                    : new SocketException("Broken pipe"))
+            .when(output)
+            .write(any(byte[].class));
+      ReflectionTestUtils.setField(sc, "outputStream", output);
+      assertGone(soht2Service.exchange(sc.soht2().id(), new byte[] {1, 2, 3}, null));
+      assertThat(sc.isOpened()).isFalse();
+      assertThat(soht2Service.get(sc.soht2().id(), authentication)).isEmpty();
+      assertThat(sc.bytesWritten()).isZero();
+      verify(output, times(1)).write(any(byte[].class));
+    }
+  }
+
+  @Test
+  void testExchange_closedWhileWaitingForLockIsGone() throws Exception {
+    try (val listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        val sc = openConnection("localhost", listener.getLocalPort());
+        val ignored = listener.accept()) {
+      sc.lockBoth();
+      val pending =
+          CompletableFuture.supplyAsync(
+              () -> soht2Service.exchange(sc.soht2().id(), new byte[] {1}, null));
+      try {
+        await().atMost(Duration.ofSeconds(2)).until(sc.writeLock()::hasQueuedThreads);
+        sc.close();
+      } finally {
+        sc.unlockBoth();
+      }
+      assertGone(pending.get(2, TimeUnit.SECONDS));
+      assertThat(sc.bytesWritten()).isZero();
+      assertThat(sc.readLock().isLocked()).isFalse();
+      assertThat(sc.writeLock().isLocked()).isFalse();
     }
   }
 
@@ -500,7 +618,8 @@ class Soht2ServiceTest {
         target.setSoLinger(true, 0);
       }
       Thread.sleep(200);
-      assertThat(soht2Service.exchange(sc.soht2().id(), null, null).get()).isEmpty();
+      assertGone(soht2Service.exchange(sc.soht2().id(), null, null));
+      assertThat(sc.isOpened()).isFalse();
     } finally {
       detachAppender(appender);
     }

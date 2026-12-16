@@ -142,7 +142,7 @@ Both the client and server components can be run using Java, so on both sides yo
     soht2.client:
       url: https://${SOHT2_SERVER}/api/connection # URL of the SOHT2 server API endpoint
       transport: duplex               # Tunnel transport (duplex, simple), see "Transport" below
-      socket-read-timeout: PT0.1S     # Timeout for reading from socket connections
+      socket-read-timeout: PT0.1S     # Base local-read wait in simple mode; 1ms on active draining
       read-buffer-size: 1MB           # Size of the read buffer; keep below server max-request-size
       username: "${SOHT2_USR}"        # Username for authentication on SOHT2 server
       password: "${SOHT2_PWD}"        # Password for authentication on SOHT2 server
@@ -155,9 +155,9 @@ Both the client and server components can be run using Java, so on both sides yo
           type: none                  # Compression type (none, gzip, deflate)
           min-request-size: 2KB       # Minimum request size to apply compression
       poll:                           # Polling settings - used by the simple transport only
-        strategy: exponent            # Polling strategy for connections (exponent, linear, fixed)
-        initial-delay: PT0.1S         # Initial delay before the first poll retry
-        max-delay: PT1S               # Maximum delay between retries
+        strategy: exponent            # Idle polling strategy (exponent, linear, constant)
+        initial-delay: PT0.1S         # Initial idle backoff (not a failed-request retry)
+        max-delay: PT1S               # Maximum idle backoff, added to the base local-read wait
         factor: 5                     # Factor for exponential backoff
       proxy:                          # HTTP proxy configuration
         host: ${PROXY_HOST}           # If defined, the client sets up an HTTP proxy to this host
@@ -233,7 +233,24 @@ The client supports two tunnel transports, selected with `soht2.client.transport
   Each active session uses up to two concurrent HTTP requests, so keep
   `soht2.client.max-http-connections` at least twice the number of expected concurrent sessions.
 * `simple` - the original transport: one request per round trip carries both directions, and the
-  client polls with the `soht2.client.poll` settings while the session is idle.
+  client polls with the `soht2.client.poll` settings while the session is idle. Final target bytes
+  are delivered before graceful EOF; EOF or a target I/O failure terminates the exchange with
+  HTTP 410 and closes the session. A healthy target's read timeout still returns an empty success.
+
+Simple mode no longer reports dead target connections as empty successful exchanges. Deploy the
+server update first: older clients already terminate on failed exchanges, and successful payload
+formats are unchanged. A new client falling back to an older server cannot repair that server's
+missing EOF signal. Simple exchanges are not application-retried after failure; a partially
+applied request cannot safely be replayed.
+
+Simple mode uses a 1 ms local-read probe after nonempty responses to drain target data promptly.
+When both directions are idle, it combines `socket-read-timeout` with the configured poll delay in
+a local socket read; local input or EOF wakes that wait immediately. The wait is capped by any
+remaining idle-disconnection timeout. No extra reader task or same-session HTTP concurrency is
+introduced. Allow at least one HTTP pool slot per concurrently exchanging simple session, plus
+headroom for opens and cleanup. Uploads still wait for the same HTTP round trip and the server's
+short target-read timeout; remote data arriving during idle backoff still waits for a poll.
+Duplex remains the preferred/default transport and its waiting behavior is unchanged.
 
 The client uses duplex only if the server advertises it when a connection is opened; with an older
 server it falls back to `simple` automatically (logged once at INFO level). To roll back to the

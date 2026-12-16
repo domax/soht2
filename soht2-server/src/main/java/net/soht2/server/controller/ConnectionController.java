@@ -277,13 +277,21 @@ public class ConnectionController {
   @Tag(name = "Connection Requests")
   @Operation(
       summary = "Exchanges data with the specified SOHT2 connection.",
-      description = AUTH_REQ + " But only user who created connection can use it.")
+      description =
+          AUTH_REQ
+              + " But only user who created connection can use it."
+              + " Final target bytes are returned before EOF. Target EOF or I/O failure closes"
+              + " the connection with HTTP 410; an ordinary read timeout returns an empty success.")
   @SecurityRequirement(name = "Basic Authentication")
   @ApiResponse(responseCode = "200")
   @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(hidden = true)))
   @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(hidden = true)))
   @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(hidden = true)))
   @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(hidden = true)))
+  @ApiResponse(
+      responseCode = "410",
+      description = "Target end-of-stream or target I/O failure; the connection is closed",
+      content = @Content(schema = @Schema(hidden = true)))
   // </editor-fold>
   @PreAuthorize("@soht2Service.isConnectionOwner(authentication, #connectionId)")
   @PostMapping(

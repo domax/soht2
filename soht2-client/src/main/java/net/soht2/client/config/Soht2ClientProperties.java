@@ -144,7 +144,7 @@ public class Soht2ClientProperties implements InitializingBean {
   /** The optional password for basic authentication with the SOHT2 server. */
   @ToString.Exclude private String password;
 
-  /** The timeout for client socket read operations. */
+  /** The base simple-transport local-read wait; active downloads use a short probe instead. */
   private Duration socketReadTimeout = Duration.ofMillis(100);
 
   /** The size of the read buffer for incoming data. */

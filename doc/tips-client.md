@@ -6,6 +6,7 @@ Tips & Tricks for SOHT2 Client
   * [Prerequisites](#prerequisites)
   * [Create a Client Launcher](#create-a-client-launcher)
   * [Duplex Transport](#duplex-transport)
+  * [Simple Transport](#simple-transport)
   * [Local Bind Address](#local-bind-address)
   * [Per-Connection Compression](#per-connection-compression)
   * [NTLM Proxies](#ntlm-proxies)
@@ -95,6 +96,30 @@ requests in flight, so data flows in both directions without polling delays.
   `soht2.client.transport: simple` in `application-client.yaml` to use the original
   request-per-round-trip transport. The client also falls back to `simple` automatically when the
   server is older and does not support duplex.
+
+Simple Transport
+----------------
+
+In simple mode, target EOF or target I/O failure is terminal (HTTP 410). The server delivers final
+bytes before graceful EOF. Upgrade the server first: updating only the client cannot fix an older
+server that hides EOF in empty successful responses.
+
+The client closes its local socket before waiting for remote cleanup after a failed exchange,
+local I/O failure, idle expiration, or shutdown. A slow DELETE therefore does not keep that local
+connection open. Local EOF also ends the entire tunnel; independent TCP half-close semantics are
+not supported. Failed exchanges are not application-retried because their bytes may already have
+been applied at the target.
+
+During an active download, a 1 ms local-read probe replaces the normal 100 ms wait between
+responses. When idle, the client waits for local input for up to `socket-read-timeout` plus the
+current `soht2.client.poll` delay (default maximum backoff: 1 second). Input or EOF wakes the wait;
+an enabled `disconnect-on-idle-timeout` caps it. Empty responses do not count as traffic.
+
+Keep `max-http-connections` (default `100`) large enough for simultaneously exchanging sessions
+and connection opens/cleanup: simple uses one in-flight exchange per session, not two lanes.
+Increasing the pool cannot eliminate per-session round-trip waits. The server still waits up to
+`soht2.server.socket-read-timeout` when the target is silent, and target data arriving during
+client idle backoff waits for the next poll. Prefer duplex when the intervening proxy supports it.
 
 Local Bind Address
 ------------------

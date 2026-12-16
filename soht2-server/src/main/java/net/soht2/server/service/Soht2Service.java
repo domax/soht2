@@ -162,6 +162,7 @@ public class Soht2Service {
    * @return a {@link Try} containing the byte array received from the connection's input stream if
    *     the operation is successful, or an empty byte array in case of a timeout
    */
+  @SuppressWarnings("java:S3776")
   public Try<byte[]> exchange(UUID id, byte @Nullable [] data, @Nullable String encoding) {
     if (log.isTraceEnabled())
       ofNullable(data)
@@ -175,18 +176,34 @@ public class Soht2Service {
         .mapTry(sc -> {
           sc.lockBoth();
           try {
+            if (!sc.isOpened()) throw gone(connectionIdMsg(id));
             sc.lastActivity(LocalDateTime.now(ZoneId.systemDefault()));
             if (ofNullable(data).filter(v -> v.length > 0).isPresent()) {
               val dataOut = decompress(sc, data, encoding);
-              sc.outputStream().write(dataOut);
-              sc.outputStream().flush();
+              try {
+                sc.outputStream().write(dataOut);
+                sc.outputStream().flush();
+              } catch (IOException e) {
+                throw exchangeFailure(sc, e);
+              }
               sc.addBytesWritten(dataOut.length);
             }
             // a held download may have left a longer timeout; the read lock is held here
-            sc.soTimeout((int) soht2ServerConfig.getSocketReadTimeout().toMillis());
             val buffer = sc.readBuffer();
-            val bufferLen = readAvailable(sc.inputStream(), buffer, sc.inputStream().read(buffer));
-            if (bufferLen <= 0) return EMPTY;
+            final int bufferLen;
+            try {
+              sc.soTimeout((int) soht2ServerConfig.getSocketReadTimeout().toMillis());
+              bufferLen = readAvailable(sc.inputStream(), buffer, sc.inputStream().read(buffer));
+            } catch (SocketTimeoutException e) {
+              return EMPTY;
+            } catch (IOException e) {
+              throw exchangeFailure(sc, e);
+            }
+            if (bufferLen < 0) {
+              sc.close();
+              throw gone(connectionIdMsg(id, "target end-of-stream"));
+            }
+            if (bufferLen == 0) return EMPTY;
             sc.addBytesRead(bufferLen);
             // the buffer is reused by the connection, so always return a copy
             return Arrays.copyOf(buffer, bufferLen);
@@ -194,21 +211,25 @@ public class Soht2Service {
             sc.unlockBoth();
           }
         })
-        .recover(SocketTimeoutException.class, e -> EMPTY)
-        .recover(
-            SocketException.class,
-            e -> {
-              // an expected connection reset; the tunnel recovers silently
-              log.debug("exchange: id={} - {}", id, e.toString());
-              return EMPTY;
-            })
-        .onFailure(e -> log.error("exchange: id={} - {}", id, e.toString()))
+        .onFailure(e -> {
+          if (e instanceof ResponseStatusException rse && rse.getStatusCode().value() == 410)
+            log.debug("exchange: id={} - {}", id, e.toString());
+          else log.error("exchange: id={} - {}", id, e.toString());
+        })
         .andThenTry(bytes ->
             Optional.of(bytes)
                 .filter(v -> log.isTraceEnabled())
                 .map(v -> v.length)
                 .filter(v -> v > 0)
                 .ifPresent(v -> log.trace("exchange: id={}, out.length={}", id, v)));
+  }
+
+  private ResponseStatusException exchangeFailure(ServerConnection sc, IOException e) {
+    if (e instanceof SocketException)
+      log.debug("exchangeFailure: id={} - {}", sc.soht2().id(), e.toString());
+    else log.warn("exchangeFailure: id={} - target I/O failed: {}", sc.soht2().id(), e.toString());
+    sc.close();
+    return gone(connectionIdMsg(sc.soht2().id(), "failed:", e.getMessage()));
   }
 
   /**

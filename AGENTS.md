@@ -31,7 +31,8 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
 
 ## Stack & versions
 
-- Java 21 (Gradle toolchain), Spring Boot 4.1.2, Lombok, vavr; Node ≥ 20 / npm (CI uses Node 23).
+- Java 21 (Gradle toolchain), Gradle wrapper 9.9.4, Spring Boot 4.1.2, Lombok, vavr; Node ≥ 20 /
+  npm (CI uses Node 23).
 - Code style: Spotless for Java (`./gradlew spotlessCheck|spotlessApply`); ESLint + Prettier for the
   UI (`npm run lint|format`). Every Java file must start with the Spotless-enforced header
   `/* SOHT2 © Licensed under MIT $YEAR. */` (UI TS/TSX files use
@@ -56,7 +57,9 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
   `soht2.client.max-http-connections` (default `100`) at least twice the expected concurrent
   sessions, and keep `spring.http.clients.read-timeout` longer than
   `soht2.server.download-hold-timeout` (default `PT25S`); reverse proxies must also allow the
-  held download request to last that long.
+  held download request to last that long. Simple sessions use one in-flight exchange each; when
+  idle, the client's local-read wait is `soht2.client.socket-read-timeout` plus the current
+  `soht2.client.poll` backoff (a 1 ms probe is used while actively draining).
 - API testing: `requests.http` (IntelliJ HTTP client) at the root, with vars in the gitignored
   `http-client.private.env.json`.
 - Client launcher: `doc/soht2-client` bash script (`start|stop|restart|status|log`) for running the
@@ -79,6 +82,11 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
   `upload`/`download` path suffixes, `TransportType` enum) live in
   `soht2-common/src/main/java/net/soht2/common/dto/Soht2Protocol.java`; both sides import them, so
   change them there, never as string literals.
+- Simple transport terminal states (`Soht2Service.exchange`, client `ConnectionService`): final
+  target bytes are returned before EOF; target EOF or target I/O failure closes the connection and
+  answers HTTP 410 (`gone`), while an ordinary target read timeout returns an empty 200. The client
+  closes its local socket before the cleanup DELETE and never retries/replays a failed exchange.
+  Covered by `SimpleTransportTest` in both `soht2-server` and `soht2-client`.
 - Server-side HTTP errors are raised through `ExceptionHelper` factory methods (e.g. `gone`,
   `conflict`, `contentTooLarge`) so responses stay consistent; connection history is persisted
   best-effort off the close path via the async `Soht2HistoryWriter` (bounded queue, drops records
@@ -91,7 +99,8 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
 - Non-trivial changes follow the OpenSpec workflow in `.github/copilot-instructions.md`: plan with
   `/opsx-propose` or `/opsx-update`, implement with `/opsx-apply`, and archive with
   `/opsx-archive` (plus `/opsx-explore` and `/opsx-sync` for exploration and spec syncing; prompts
-  and matching skills live in `.github/prompts/` and `.github/skills/`). Approved changes include
+  and matching skills live in `.github/prompts/` and `.github/skills/`, mirrored for other agents in
+  `.agents/skills/`; keep both skill copies in sync). Approved changes include
   `proposal.md`, `specs/`, `tasks.md`, and `design.md` when architectural decisions are needed;
   implementation follows `tasks.md` in order. Completed changes move to `openspec/changes/archive/`
   and their capabilities are reflected in `openspec/specs/` (e.g. `tunnel-transport`,

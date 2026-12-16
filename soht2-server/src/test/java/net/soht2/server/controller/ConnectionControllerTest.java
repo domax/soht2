@@ -255,6 +255,22 @@ class ConnectionControllerTest {
   }
 
   @Test
+  void exchange_targetClosed_GONE() throws Exception {
+    val id = UUID.randomUUID();
+    doReturn(true).when(soht2Service).isConnectionOwner(any(Authentication.class), eq(id));
+    doReturn(Try.failure(ExceptionHelper.gone("Target end-of-stream")))
+        .when(soht2Service)
+        .exchange(eq(id), any(), any());
+    mockMvc
+        .perform(
+            post("/api/connection/" + id)
+                .header("X-SOHT2-Client", "soht2-client")
+                .contentType(APPLICATION_OCTET_STREAM))
+        .andExpect(status().isGone());
+    verify(soht2Service).exchange(id, null, null);
+  }
+
+  @Test
   void upload_OK() throws Exception {
     val id = UUID.randomUUID();
     val bytesIn = UTHelper.createBinData(100);
