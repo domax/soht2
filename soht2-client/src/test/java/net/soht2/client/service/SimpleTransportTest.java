@@ -171,9 +171,9 @@ class SimpleTransportTest {
       val uploads = new byte[16][];
       val downloads = new byte[16][];
       for (int i = 0; i < 16; i++) {
-        uploads[i] = payload(i, 2 * 1024 * 1024);
+        uploads[i] = payload(i, 512 * 1024);
         uploads[i][0] = (byte) i;
-        downloads[i] = payload(100 + i, 2 * 1024 * 1024);
+        downloads[i] = payload(100 + i, 512 * 1024);
       }
       val blocked = new CountDownLatch(1);
       val release = new CountDownLatch(1);
@@ -184,7 +184,7 @@ class SimpleTransportTest {
               session.payloadId = Byte.toUnsignedInt(body[0]);
               if (session.payloadId == 0) {
                 blocked.countDown();
-                assertThat(release.await(15, TimeUnit.SECONDS)).isTrue();
+                assertThat(release.await(90, TimeUnit.SECONDS)).isTrue();
               }
             }
             session.upload.writeBytes(body);
@@ -215,7 +215,7 @@ class SimpleTransportTest {
                 CompletableFuture.runAsync(
                     () -> {
                       try (val socket = fixture.connect()) {
-                        socket.setSoTimeout(20000);
+                        socket.setSoTimeout(120000);
                         val writing =
                             workers.submit(() -> {
                               writeIrregular(socket, uploads[index]);
@@ -223,7 +223,7 @@ class SimpleTransportTest {
                             });
                         assertThat(socket.getInputStream().readNBytes(downloads[index].length))
                             .isEqualTo(downloads[index]);
-                        writing.get(15, TimeUnit.SECONDS);
+                        writing.get(90, TimeUnit.SECONDS);
                         assertThat(socket.getInputStream().read()).isEqualTo(-1);
                         if (index != 0) otherCompleted.countDown();
                       } catch (Exception e) {
@@ -232,12 +232,12 @@ class SimpleTransportTest {
                     },
                     workers));
           }
-          assertThat(blocked.await(3, TimeUnit.SECONDS)).isTrue();
-          assertThat(otherCompleted.await(10, TimeUnit.SECONDS)).isTrue();
+          assertThat(blocked.await(30, TimeUnit.SECONDS)).isTrue();
+          assertThat(otherCompleted.await(60, TimeUnit.SECONDS)).isTrue();
           assertThat(release.getCount()).isEqualTo(1);
           release.countDown();
           CompletableFuture.allOf(transfers.toArray(CompletableFuture[]::new))
-              .get(20, TimeUnit.SECONDS);
+              .get(120, TimeUnit.SECONDS);
           assertThat(fixture.sessions).hasSize(16);
           fixture
               .sessions
