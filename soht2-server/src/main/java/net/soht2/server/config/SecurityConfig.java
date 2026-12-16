@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
 import io.swagger.v3.oas.annotations.security.SecurityScheme;
 import io.vavr.control.Try;
 import java.util.List;
+import java.util.Optional;
 import lombok.val;
 import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
 import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
@@ -24,6 +25,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
+import org.springframework.util.StringUtils;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -67,10 +69,18 @@ public class SecurityConfig {
   @Bean
   CorsConfigurationSource corsConfigurationSource(Soht2ServerConfig soht2ServerConfig) {
     val source = new UrlBasedCorsConfigurationSource();
-    val allowedOrigins = soht2ServerConfig.getCors().getAllowedOrigins();
-    if (allowedOrigins != null && !allowedOrigins.isEmpty()) {
+    val allowedOrigins =
+        Optional.of(soht2ServerConfig)
+            .map(Soht2ServerConfig::getCors)
+            .map(Soht2ServerConfig.CorsProperties::getAllowedOrigins)
+            .stream()
+            .flatMap(List::stream)
+            .map(String::trim)
+            .filter(StringUtils::hasLength)
+            .toList();
+    if (!allowedOrigins.isEmpty()) {
       val cc = new CorsConfiguration();
-      cc.setAllowedOrigins(List.copyOf(allowedOrigins));
+      cc.setAllowedOrigins(allowedOrigins);
       cc.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
       cc.setAllowedHeaders(
           List.of(
