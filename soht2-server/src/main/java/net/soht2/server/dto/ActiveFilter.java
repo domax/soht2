@@ -37,7 +37,10 @@ public record ActiveFilter(ActiveSorting field, ActiveFilterOperator operator, L
    * @return the validated filter
    * @throws org.springframework.web.server.ResponseStatusException with HTTP 400 when invalid
    */
-  @SuppressWarnings({"java:S6916", "java:S3776"}) // complexity is unavoidable due to the many combinations of field/operator/value
+  @SuppressWarnings({
+    "java:S6916",
+    "java:S3776"
+  }) // complexity is unavoidable due to the many combinations of field/operator/value
   public static ActiveFilter fromRequest(
       @Nullable String fieldName, @Nullable String operatorName, @Nullable List<String> rawValues) {
     if (fieldName == null || fieldName.isBlank())
@@ -54,18 +57,14 @@ public record ActiveFilter(ActiveSorting field, ActiveFilterOperator operator, L
     val msg = "Filter operator " + operatorName;
     switch (operator.arity()) {
       case NONE -> {
-        if (!raw.isEmpty())
-          throw badRequest(msg + " does not accept a value");
+        if (!raw.isEmpty()) throw badRequest(msg + " does not accept a value");
       }
       case ONE -> {
-        if (raw.size() != 1)
-          throw badRequest(msg + " requires exactly one value");
+        if (raw.size() != 1) throw badRequest(msg + " requires exactly one value");
       }
       case MANY -> {
-        if (raw.isEmpty())
-          throw badRequest(msg + " requires at least one value");
-        if (raw.size() > MAX_VALUES)
-          throw badRequest(msg + " accepts at most " + MAX_VALUES);
+        if (raw.isEmpty()) throw badRequest(msg + " requires at least one value");
+        if (raw.size() > MAX_VALUES) throw badRequest(msg + " accepts at most " + MAX_VALUES);
       }
     }
     return new ActiveFilter(field, operator, raw.stream().map(v -> parse(field, v)).toList());
