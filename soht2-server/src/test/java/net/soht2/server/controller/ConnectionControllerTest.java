@@ -575,4 +575,144 @@ class ConnectionControllerTest {
             eq(paging),
             any(Authentication.class));
   }
+
+  @Test
+  void list_legacyArray_OK() throws Exception {
+    val conn =
+        Soht2Connection.builder()
+            .user(Soht2User.builder().username("system").build())
+            .clientHost("127.0.0.1")
+            .targetHost("squid")
+            .targetPort(3128)
+            .openedAt(LocalDateTime.parse("2026-01-01T10:00"))
+            .build();
+    doReturn(List.of(conn)).when(soht2Service).list(any(Authentication.class));
+
+    mockMvc
+        .perform(get("/api/connection"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$").isArray())
+        .andExpect(jsonPath("$[0].id").value(conn.id().toString()))
+        .andExpect(jsonPath("$[0].targetPort").value(3128));
+  }
+
+  @Test
+  void listActive_pageShape_OK() throws Exception {
+    val conn =
+        Soht2Connection.builder()
+            .user(Soht2User.builder().username("system").build())
+            .clientHost("127.0.0.1")
+            .targetHost("squid")
+            .targetPort(3128)
+            .openedAt(LocalDateTime.parse("2026-01-01T10:00"))
+            .bytesRead(10L)
+            .bytesWritten(20L)
+            .build();
+    val paging =
+        ActivePaging.builder()
+            .pageNumber(2)
+            .pageSize(20)
+            .sorting(
+                List.of(
+                    ActiveOrder.builder()
+                        .field(ActiveSorting.targetPort)
+                        .direction(SortingDir.ASC)
+                        .build()))
+            .build();
+    val page = ActivePage.builder().paging(paging).totalItems(41L).data(List.of(conn)).build();
+    doReturn(page).when(soht2Service).listActive(any(ActiveQuery.class), any(Authentication.class));
+
+    mockMvc
+        .perform(
+            get("/api/connection/active")
+                .queryParam("pg", "2")
+                .queryParam("sz", "20")
+                .queryParam("sort", "targetPort:asc")
+                .queryParam("filterField", "targetHost")
+                .queryParam("filterOperator", "isAnyOf")
+                .queryParam("filterValue", "squid", "a,b"))
+        .andExpect(status().isOk())
+        .andExpect(content().contentType(APPLICATION_JSON))
+        .andExpect(jsonPath("$.paging.pageNumber").value(2))
+        .andExpect(jsonPath("$.paging.pageSize").value(20))
+        .andExpect(jsonPath("$.paging.sorting[0].field").value("targetPort"))
+        .andExpect(jsonPath("$.paging.sorting[0].direction").value("ASC"))
+        .andExpect(jsonPath("$.totalItems").value(41))
+        .andExpect(jsonPath("$.totalPages").value(3))
+        .andExpect(jsonPath("$.data[0].id").value(conn.id().toString()))
+        .andExpect(jsonPath("$.data[0].bytesWritten").value(20))
+        .andDo(rh ->
+            assertThat(
+                    jsonMapper.readValue(rh.getResponse().getContentAsString(), ActivePage.class))
+                .isEqualTo(page));
+
+    val captor = org.mockito.ArgumentCaptor.forClass(ActiveQuery.class);
+    verify(soht2Service).listActive(captor.capture(), any(Authentication.class));
+    val query = captor.getValue();
+    assertThat(query.paging()).isEqualTo(paging);
+    assertThat(query.filter()).isNotNull();
+    assertThat(query.filter().field()).isEqualTo(ActiveSorting.targetHost);
+    assertThat(query.filter().operator()).isEqualTo(ActiveFilterOperator.IS_ANY_OF);
+    // repeated values are kept literally, without comma splitting
+    assertThat(query.filter().values()).containsExactly("squid", "a,b");
+  }
+
+  @Test
+  void listActive_defaults_OK() throws Exception {
+    doReturn(
+            ActivePage.builder()
+                .paging(
+                    ActiveQuery.fromRequest(new org.springframework.util.LinkedMultiValueMap<>())
+                        .paging())
+                .totalItems(0L)
+                .data(List.of())
+                .build())
+        .when(soht2Service)
+        .listActive(any(ActiveQuery.class), any(Authentication.class));
+
+    mockMvc
+        .perform(get("/api/connection/active"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data").isEmpty())
+        .andExpect(jsonPath("$.totalItems").value(0))
+        .andExpect(jsonPath("$.totalPages").value(0));
+
+    val captor = org.mockito.ArgumentCaptor.forClass(ActiveQuery.class);
+    verify(soht2Service).listActive(captor.capture(), any(Authentication.class));
+    assertThat(captor.getValue().paging().pageNumber()).isZero();
+    assertThat(captor.getValue().paging().pageSize()).isEqualTo(50);
+    assertThat(captor.getValue().order()).isEqualTo(ActiveQuery.DEFAULT_ORDER);
+    assertThat(captor.getValue().filter()).isNull();
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "sz=0",
+        "sz=1001",
+        "pg=-1",
+        "pg=x",
+        "pg=1&pg=2",
+        "sort=closedAt:asc",
+        "sort=username:asc,openedAt:desc",
+        "sort=username&sort=id",
+        "filterField=username",
+        "filterField=username&filterOperator=contains",
+        "filterField=username&filterOperator=%3E&filterValue=1",
+        "filterField=bytesRead&filterOperator=%3E&filterValue=abc",
+        "filterField=openedAt&filterOperator=is&filterValue=2026-01-01T00:00Z",
+        "filterField=closedAt&filterOperator=isEmpty"
+      })
+  void listActive_invalid_BAD_REQUEST(String query) throws Exception {
+    mockMvc.perform(get("/api/connection/active?" + query)).andExpect(status().isBadRequest());
+    verifyNoInteractions(soht2Service);
+  }
+
+  @Test
+  void listActive_unauthenticated_UNAUTHORIZED() throws Exception {
+    mockMvc
+        .perform(get("/api/connection/active").with(anonymous()))
+        .andExpect(status().isUnauthorized());
+    verifyNoInteractions(soht2Service);
+  }
 }

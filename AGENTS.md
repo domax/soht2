@@ -23,8 +23,10 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
   default `./soht2-client.pid`).
 - `soht2-ui` — React 19 + TypeScript 5 (Vite) admin UI with MUI and react-router. `npm run build`
   also deploys: copies `dist/` to `soht2-server/src/main/resources/public/` and moves `index.html`
-  to `soht2-server/src/main/resources/templates/index.html` (served by Thymeleaf server). Gradle
-  wires `server build` after `ui build` (root `build.gradle`). The Thymeleaf `index.html` template
+  to `soht2-server/src/main/resources/templates/index.html` (served by Thymeleaf server); these
+  generated deployment paths are gitignored. `npm run clean` removes both `dist/` and deployed
+  server assets, while `npm run deploy` recreates the deployed assets. Gradle wires `server build`
+  after `ui build` (root `build.gradle`). The Thymeleaf `index.html` template
   injects `window.__CONTEXT_PATH__` and `window.__SWAGGER_URL__`
   (set by `IndexController`), which the UI reads for its router basename and API base URL;
   `IndexController` also serves the SPA fallback routes (`/`, `/login`, `/admin`, `/user`).
@@ -50,6 +52,9 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
   `soht2-client/src/main/resources/application.yaml`, and at least one `connections` entry is
   required).
 - UI dev: `cd soht2-ui && npm install && npm run dev`.
+- UI checks/tools: `npm run lint`, `npm run format`, and `npm run preview`; there is no UI test
+  script. Gradle UI builds run `npm install && npm run build`, and `npm run clean` also removes the
+  generated server-side UI assets.
 - Tests: `./gradlew test` (per-module: `./gradlew :soht2-server:test`).
 - By default, server has no context path, so API is at `/api/...`, UI at `/`, and Swagger UI at
   `/swagger-ui` (if a context path is set via config, these are prefixed accordingly).
@@ -75,9 +80,20 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
 - Server/client config properties are namespaced `soht2.server.*` / `soht2.client.*`; keep
   `@ConfigurationProperties` classes in sync with `README.md` config examples for
   `application-server.yaml` / `application-client.yaml`.
+- Client startup validation in `Soht2ClientProperties.afterPropertiesSet()` requires the server URL,
+  username, password, and at least one connection; it also resolves each local bind host, rejects
+  negative compression minimum sizes and nonpositive `max-http-connections`, and rejects negative
+  idle-disconnect timeouts. `disable-ssl-verification` is for development/testing only, and proxy
+  authentication is Basic-only.
 - API auth is HTTP Basic; roles are `USER` and `ADMIN` (see `SecurityConfig`,
   `UserEntity.ROLE_ADMIN`). Browser requests use CSRF protection; tunnel requests must preserve
   `X-SOHT2-Client: soht2-client` so the server can distinguish the client transport.
+- Active connections are queried by the UI through `GET /api/connection/active`, which returns a
+  page envelope and supports `pg`, `sz`, one `sort`, and one filter using `filterField`,
+  `filterOperator`, and repeated `filterValue`; administrators see all connections and other users
+  see only their own. The older unbounded `GET /api/connection` remains deprecated but supported for
+  compatibility. See `ConnectionController.listActive` and `doc/tips-server.md` for the supported
+  fields/operators and response shape.
 - Duplex protocol constants (header names `X-SOHT2-Transport` / `X-SOHT2-Seq` / `X-SOHT2-EOS`,
   `upload`/`download` path suffixes, `TransportType` enum) live in
   `soht2-common/src/main/java/net/soht2/common/dto/Soht2Protocol.java`; both sides import them, so
@@ -96,11 +112,12 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
   `src/pages/`, MUI components in `src/components/` and `src/controls/`.
 - The server enables virtual threads because duplex downloads may be held while waiting for remote
   data (`soht2-server/src/main/resources/application.yaml`).
-- Non-trivial changes follow the OpenSpec workflow in `.github/copilot-instructions.md`: plan with
+- Non-trivial changes follow the OpenSpec workflow configured in `openspec/config.yaml`: plan with
   `/opsx-propose` or `/opsx-update`, implement with `/opsx-apply`, and archive with
-  `/opsx-archive` (plus `/opsx-explore` and `/opsx-sync` for exploration and spec syncing; prompts
-  and matching skills live in `.github/prompts/` and `.github/skills/`, mirrored for other agents in
-  `.agents/skills/`; keep both skill copies in sync). Approved changes include
+  `/opsx-archive` (plus `/opsx-explore` and `/opsx-sync` for exploration and spec syncing). The
+  corresponding skills live in `.agents/skills/`; use the repository's `openspec` CLI to inspect
+  changes (`openspec list --json`, `openspec status --change "<name>" --json`) and validate specs
+  (`openspec validate --specs`). Approved changes include
   `proposal.md`, `specs/`, `tasks.md`, and `design.md` when architectural decisions are needed;
   implementation follows `tasks.md` in order. Completed changes move to `openspec/changes/archive/`
   and their capabilities are reflected in `openspec/specs/` (e.g. `tunnel-transport`,

@@ -32,7 +32,10 @@ import net.soht2.common.compress.DecompressedSizeExceededException;
 import net.soht2.common.dto.Soht2Connection;
 import net.soht2.common.dto.Soht2User;
 import net.soht2.server.config.Soht2ServerConfig;
+import net.soht2.server.dto.ActivePage;
+import net.soht2.server.dto.ActiveQuery;
 import net.soht2.server.entity.UserEntity;
+import net.soht2.server.service.Soht2UserService.CurrentUser;
 import org.jspecify.annotations.Nullable;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.Authentication;
@@ -149,6 +152,68 @@ public class Soht2Service {
         .filter(sc -> usernames.contains(sc.soht2().user().username().toLowerCase()))
         .map(sc -> updateConnectionWithUser(sc, users::get))
         .map(sc -> sc.soht2().withBytesExchanged(sc.bytesRead(), sc.bytesWritten()))
+        .toList();
+  }
+
+  /**
+   * Retrieves one page of active {@link Soht2Connection} instances visible to the current user. The
+   * same owner/admin scope as {@link #list(Authentication)} is applied before filtering and
+   * counting. Connections are captured once per request with sampled byte counters, without taking
+   * socket locks; user details are enriched only for the selected page.
+   *
+   * @param query the validated active connections query
+   * @param authentication the authentication object representing the current user
+   * @return the selected page with totals derived from the same captured view
+   */
+  public ActivePage listActive(ActiveQuery query, Authentication authentication) {
+    log.debug("listActive: query={}, authentication={}", query, authentication);
+    val cu = getCurrentUser(authentication).orElse(EMPTY_CU);
+
+    val captured = new ArrayList<Soht2Connection>();
+    for (val sc : connections.values()) {
+      val soht2 = sc.soht2();
+      if (isVisible(soht2, cu))
+        captured.add(soht2.withBytesExchanged(sc.bytesRead(), sc.bytesWritten()));
+    }
+
+    val selection = query.select(captured);
+    return ActivePage.builder()
+        .paging(query.paging())
+        .totalItems(selection.totalItems())
+        .data(enrichUsers(selection.data()))
+        .build();
+  }
+
+  private static boolean isVisible(@Nullable Soht2Connection soht2, CurrentUser cu) {
+    if (soht2 == null) return false;
+    if (cu.isAdmin()) return true;
+    val user = soht2.user();
+    return user != null
+        && user.username() != null
+        && user.username().toLowerCase().equals(cu.name());
+  }
+
+  @SuppressWarnings("NullableProblems")
+  private List<Soht2Connection> enrichUsers(List<Soht2Connection> page) {
+    val usernames =
+        page.stream()
+            .map(Soht2Connection::user)
+            .filter(Objects::nonNull)
+            .map(Soht2User::username)
+            .filter(Objects::nonNull)
+            .map(String::toLowerCase)
+            .collect(toSet());
+    if (usernames.isEmpty()) return page;
+    val users =
+        soht2UserService.listUsers(usernames).stream()
+            .collect(toMap(u -> u.username().toLowerCase(), Function.identity(), (a, b) -> a));
+    return page.stream()
+        .map(c ->
+            ofNullable(c.user())
+                .map(Soht2User::username)
+                .map(un -> users.get(un.toLowerCase()))
+                .map(c::withUser)
+                .orElse(c))
         .toList();
   }
 

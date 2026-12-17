@@ -8,8 +8,11 @@ import { httpClient, type Soht2User } from '../api/soht2Api';
 import Layout from '../components/Layout';
 import TabPanel from '../components/TabPanel';
 import UsersTable, { type UserSettings } from '../components/UsersTable';
-import ConnectionsTable, { type ConnectionSettings } from '../components/ConnectionsTable';
-import HistoryTable, { DEF_PG_SZ, type HistorySettings } from '../components/HistoryTable';
+import ConnectionsTable, {
+  DEF_CONN_PG_SZ,
+  type ConnectionSettings,
+} from '../components/ConnectionsTable';
+import HistoryTable, { DEF_HIST_PG_SZ, type HistorySettings } from '../components/HistoryTable';
 
 export default function AdminPage({ user }: Readonly<{ user?: Soht2User | null }>) {
   const prefix = 'admin-';
@@ -28,10 +31,11 @@ export default function AdminPage({ user }: Readonly<{ user?: Soht2User | null }
     visibility: {},
     filters: [],
     autoRefresh: false,
+    pagination: { page: 0, pageSize: DEF_CONN_PG_SZ },
   });
 
   const [historySettings, setHistorySettings] = useState<HistorySettings>({
-    requestParams: { sort: ['openedAt:desc'], sz: DEF_PG_SZ, pg: 0 },
+    requestParams: { sort: ['openedAt:desc'], sz: DEF_HIST_PG_SZ, pg: 0 },
     visibility: {},
   });
 

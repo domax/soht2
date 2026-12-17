@@ -9,6 +9,7 @@ Tips & Tricks for SOHT2 Server
   * [Fast Reset](#fast-reset)
   * [Alternative Database](#alternative-database)
   * [Web Consoles](#web-consoles)
+    * [Active Connections Paging](#active-connections-paging)
   * [Authentication Cache](#authentication-cache)
   * [Duplex Transport](#duplex-transport)
   * [Actuator Endpoints](#actuator-endpoints)
@@ -205,6 +206,51 @@ Both UIs are available only for authenticated users. Features like user manageme
 management, and viewing connection history are accessible through the SOHT2 UI, while the Swagger UI
 is primarily for API exploration and testing. The set of available actions and exposed data depends 
 on the user's role.
+
+### Active Connections Paging
+
+A client used as a proxy (e.g. forwarding a remote Squid port) can hold thousands of simultaneous
+connections, so the **Connections** screen pages active connections on the server, like
+**History** does:
+
+* The table shows page navigation and the total row count; it defaults to 50 rows per page, with
+  20, 50, and 100 available. Only the selected page is downloaded.
+* Sorting (newest opened first by default) and the existing text, numeric, and opened-date filters
+  apply to all of the user's visible connections before a page is selected. Changing the sort,
+  filter, or page size returns to the first page; filter edits are applied after a short pause.
+* Manual refresh, automatic refresh (every 5 seconds), and connection close keep the current page
+  and query. Active connections churn constantly, so rows can shift between pages between
+  refreshes; if the current page no longer exists, the table moves to the last valid page, or shows
+  an empty first page when nothing matches.
+* Page, size, sort, filter, column visibility, and auto-refresh are kept while switching tabs.
+
+The UI uses `GET /api/connection/active`. Administrators see all connections; other users see only
+their own, including in totals. Parameters:
+
+| Parameter                                      | Meaning                                                                                                                                                         |
+|------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `pg`                                           | Zero-based page number (default `0`).                                                                                                                           |
+| `sz`                                           | Page size, `1`..`1000` (default `50`).                                                                                                                          |
+| `sort`                                         | One `field[:asc\|desc]` (default `openedAt:desc`); fields: `id`, `username`, `clientHost`, `targetHost`, `targetPort`, `openedAt`, `bytesRead`, `bytesWritten`. |
+| `filterField`, `filterOperator`, `filterValue` | Optional single filter; repeat `filterValue` for `isAnyOf`. Dates are local `yyyy-MM-ddTHH:mm`.                                                                 |
+
+Invalid paging, sorting, or filtering returns HTTP 400 instead of an unfiltered list. The
+response is a page object:
+
+```json
+{
+  "data": [ { "id": "…", "user": { "username": "alice" }, "targetHost": "squid", "targetPort": 3128 } ],
+  "paging": { "pageNumber": 0, "pageSize": 50, "sorting": [ { "field": "openedAt", "direction": "DESC" } ] },
+  "totalItems": 1234,
+  "totalPages": 25
+}
+```
+
+**Deprecated:** `GET /api/connection` still returns the full, unpaged array of active connections
+and keeps working unchanged for compatibility; no removal date is set. It is marked deprecated in
+the OpenAPI document. To migrate, call `GET /api/connection/active?pg=0&sz=100`, read the
+connections from `data`, and request further pages (`pg=1`, `pg=2`, …) while `pg + 1 < totalPages`
+if you really need all of them.
 
 Authentication Cache
 --------------------

@@ -70,6 +70,19 @@ export type HistoryPage = Page<Soht2Connection, HistorySortColumn> & {
   paging?: HistoryPaging | null;
 };
 
+export type ActiveSortColumn =
+  | 'id'
+  | 'username'
+  | 'clientHost'
+  | 'targetHost'
+  | 'targetPort'
+  | 'openedAt'
+  | 'bytesRead'
+  | 'bytesWritten';
+export type ActiveOrder = SortingOrder<ActiveSortColumn>;
+export type ActivePaging = Paging<ActiveSortColumn> & { sorting?: ActiveOrder[] | null };
+export type ActivePage = Page<Soht2Connection, ActiveSortColumn> & { paging?: ActivePaging | null };
+
 export type ValidationError = { defaultMessage: string; arguments: unknown[] };
 export class ApiError extends Error {
   timestamp: ISODateTime;
@@ -300,10 +313,123 @@ export type HistoryRequestParams = HistoryFilters & {
   sz?: number; // page size - default is 10
 };
 
+/** A single value as produced by a data grid filter input. */
+export type ActiveFilterScalar = string | number | Date | null | undefined;
+/** A data grid filter value: scalar for most operators, an array for `isAnyOf`. */
+export type ActiveFilterInputValue = ActiveFilterScalar | ActiveFilterScalar[];
+/** A raw (possibly incomplete) filter criterion as edited in the grid. */
+export type ActiveFilterInput = {
+  field: ActiveSortColumn;
+  operator: string;
+  value?: ActiveFilterInputValue; // NOSONAR typescript:S4782
+};
+/** A complete filter criterion ready to be sent to the server. */
+export type ActiveFilter = { field: ActiveSortColumn; operator: string; values: string[] };
+export type ActiveRequestParams = {
+  pg?: number; // page number - default is 0
+  sz?: number; // page size - default is 50, maximum is 1000
+  sort?: `${ActiveSortColumn}:${SortingDirLower}`; // single criterion - default is openedAt:desc
+  filter?: ActiveFilter | null;
+};
+
+const ACTIVE_COLUMNS: readonly ActiveSortColumn[] = [
+  'id',
+  'username',
+  'clientHost',
+  'targetHost',
+  'targetPort',
+  'openedAt',
+  'bytesRead',
+  'bytesWritten',
+];
+const ACTIVE_NUMBER_COLUMNS: ReadonlySet<ActiveSortColumn> = new Set([
+  'targetPort',
+  'bytesRead',
+  'bytesWritten',
+]);
+const NO_VALUE_OPERATORS = new Set(['isEmpty', 'isNotEmpty']);
+
+export function isActiveSortColumn(v: unknown): v is ActiveSortColumn {
+  return typeof v === 'string' && (ACTIVE_COLUMNS as readonly string[]).includes(v);
+}
+
+export function toActiveFilterInputValue(v: unknown): ActiveFilterInputValue {
+  const scalar = (s: unknown): ActiveFilterScalar =>
+    typeof s === 'string' || typeof s === 'number' || s instanceof Date ? s : undefined;
+  return Array.isArray(v) ? v.map(scalar) : scalar(v);
+}
+
+/** Formats a date as a timezone-less local date-time (the server's `LocalDateTime`). */
+function toLocalDateTime(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+    `T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  );
+}
+
+function normalizeActiveScalar /*NOSONAR typescript:S3776*/(
+  field: ActiveSortColumn,
+  v: ActiveFilterScalar
+): string | null {
+  if (v === null || v === undefined) return null;
+  if (field === 'openedAt') {
+    const d = v instanceof Date ? v : typeof v === 'string' && v.trim() ? new Date(v) : null; // NOSONAR typescript:S3358
+    return d && !Number.isNaN(d.getTime()) ? toLocalDateTime(d) : null;
+  }
+  if (v instanceof Date) return null;
+  if (ACTIVE_NUMBER_COLUMNS.has(field)) {
+    if (typeof v === 'number') return Number.isFinite(v) ? String(v) : null;
+    const s = v.trim();
+    return s && Number.isFinite(Number(s)) ? s : null;
+  }
+  const s = String(v).trim();
+  return s || null;
+}
+
+/**
+ * Normalizes a grid filter criterion into a server filter, or returns `null` while it is incomplete
+ * (no operator, missing value, or an empty `isAnyOf` list).
+ */
+export function normalizeActiveFilter(input?: ActiveFilterInput | null): ActiveFilter | null {
+  if (!input || !isActiveSortColumn(input.field) || !input.operator) return null;
+  const { field, operator, value } = input;
+  if (NO_VALUE_OPERATORS.has(operator)) return { field, operator, values: [] };
+  if (operator === 'isAnyOf') {
+    const values = (Array.isArray(value) ? value : [value])
+      .map(v => normalizeActiveScalar(field, v))
+      .filter((v): v is string => v !== null);
+    return values.length > 0 ? { field, operator, values } : null;
+  }
+  if (Array.isArray(value)) return null;
+  const single = normalizeActiveScalar(field, value);
+  return single === null ? null : { field, operator, values: [single] };
+}
+
 export const ConnectionApi = {
-  // GET /api/connection
+  /**
+   * GET /api/connection - full unbounded list of active connections.
+   *
+   * @deprecated The response may become huge for proxy-style clients; use
+   * {@link ConnectionApi.active} (GET /api/connection/active) with `pg`/`sz` paging instead.
+   */
   list: async (client: HttpClient = httpClient): Promise<Soht2Connection[]> => {
     return client.getJson<Soht2Connection[]>('/api/connection');
+  },
+
+  // GET /api/connection/active with paging, a single sort, and an optional single filter
+  active: async (
+    params: ActiveRequestParams = {},
+    client: HttpClient = httpClient
+  ): Promise<ActivePage> => {
+    const { pg, sz, sort, filter } = params;
+    const query: Query = { pg, sz, sort };
+    if (filter) {
+      query.filterField = filter.field;
+      query.filterOperator = filter.operator;
+      query.filterValue = filter.values;
+    }
+    return client.getJson<ActivePage>('/api/connection/active', query);
   },
 
   // GET /api/connection/history with many filters

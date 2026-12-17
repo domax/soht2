@@ -1,4 +1,19 @@
-### Get list of connections
+### Get a page of active connections (pg is 0-based, sz is 1..1000, default 50)
+GET {{base_url}}/api/connection/active?pg=0&sz=50&sort=openedAt:desc
+Authorization: Basic {{admin_username}} {{admin_password}}
+#Authorization: Basic {{user1_username}} {{user1_password}}
+
+### Get active connections filtered by repeated values (isAnyOf)
+GET {{base_url}}/api/connection/active?sz=20&sort=bytesRead:desc&filterField=targetPort&filterOperator=isAnyOf&filterValue=3128&filterValue=8080
+Authorization: Basic {{admin_username}} {{admin_password}}
+#GET {{base_url}}/api/connection/active?filterField=targetHost&filterOperator=contains&filterValue=squid
+#GET {{base_url}}/api/connection/active?filterField=openedAt&filterOperator=onOrAfter&filterValue=2026-01-01T09:30
+
+### Invalid page size: answers HTTP 400 (sz must be between 1 and 1000)
+GET {{base_url}}/api/connection/active?sz=1001
+Authorization: Basic {{admin_username}} {{admin_password}}
+
+### DEPRECATED: Get the full unbounded list of connections - use /api/connection/active instead
 GET {{base_url}}/api/connection
 Authorization: Basic {{admin_username}} {{admin_password}}
 #Authorization: Basic {{user1_username}} {{user1_password}}

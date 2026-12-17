@@ -9,6 +9,8 @@ import static org.springframework.http.MediaType.*;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.Explode;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -25,6 +27,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.val;
 import net.soht2.common.dto.Soht2Connection;
 import net.soht2.common.dto.Soht2User;
+import net.soht2.server.dto.ActivePage;
+import net.soht2.server.dto.ActiveQuery;
 import net.soht2.server.dto.HistoryPage;
 import net.soht2.server.dto.HistoryPaging;
 import net.soht2.server.service.Soht2HistoryService;
@@ -34,6 +38,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -123,13 +128,19 @@ public class ConnectionController {
    *
    * @param authentication the current authentication object containing user details
    * @return a collection of {@link Soht2Connection} objects representing the open connections
+   * @deprecated the unbounded array may become huge for proxy-style clients; use {@link
+   *     #listActive(MultiValueMap, Authentication) GET /api/connection/active} with {@code pg} and
+   *     {@code sz} instead. Retained for compatibility; no removal is scheduled.
    */
   // <editor-fold desc="OpenAPI Annotations">
   @Tag(name = "Connection Requests")
   @Operation(
-      summary = "Lists all currently open SOHT2 connections.",
+      deprecated = true,
+      summary = "Lists all currently open SOHT2 connections (deprecated).",
       description =
-          "For user in "
+          "Deprecated: returns an unbounded array. Use GET /api/connection/active instead, which"
+              + " returns a page envelope (data, totalItems, totalPages, paging) selected with"
+              + " pg and sz. For user in "
               + ROLE_ADMIN
               + " role it returns all connections, "
               + "for other users it returns only their own connections.")
@@ -138,9 +149,101 @@ public class ConnectionController {
   @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(hidden = true)))
   @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(hidden = true)))
   // </editor-fold>
+  @Deprecated(forRemoval = true)
   @GetMapping(produces = APPLICATION_JSON_VALUE)
   public Collection<Soht2Connection> list(Authentication authentication) {
     return soht2Service.list(authentication);
+  }
+
+  /**
+   * Retrieves one page of currently open SOHT2 connections with a single optional sort and filter
+   * criterion.
+   *
+   * @param params the raw query parameters ({@code pg}, {@code sz}, {@code sort}, {@code
+   *     filterField}, {@code filterOperator}, and repeated {@code filterValue})
+   * @param authentication the current authentication object containing user details
+   * @return the selected page of open connections and totals of all matching connections
+   */
+  // <editor-fold desc="OpenAPI Annotations">
+  @Tag(name = "Connection Requests")
+  @Operation(
+      summary = "Retrieves a page of currently open SOHT2 connections.",
+      description =
+          "For user in "
+              + ROLE_ADMIN
+              + " role it pages through all connections, for other users only through their own."
+              + " Totals are computed after authorization and filtering. Text filters are literal"
+              + " and case-insensitive; date-time filters use timezone-less local values "
+              + TS
+              + " compared at minute precision. Repeated scalar parameters, multiple sort"
+              + " criteria, and incomplete filters are rejected with HTTP 400.",
+      parameters = {
+        @Parameter(
+            name = ActiveQuery.PARAM_PAGE,
+            in = ParameterIn.QUERY,
+            description = "0-based page number",
+            schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
+        @Parameter(
+            name = ActiveQuery.PARAM_SIZE,
+            in = ParameterIn.QUERY,
+            description = "Page size",
+            schema =
+                @Schema(type = "integer", minimum = "1", maximum = "1000", defaultValue = "50")),
+        @Parameter(
+            name = ActiveQuery.PARAM_SORT,
+            in = ParameterIn.QUERY,
+            description =
+                "Single sort criterion as field[:asc|desc]. Fields: id, username, clientHost,"
+                    + " targetHost, targetPort, openedAt, bytesRead, bytesWritten. Ties are broken"
+                    + " by ascending id; missing values sort last.",
+            schema = @Schema(type = "string", defaultValue = "openedAt:desc")),
+        @Parameter(
+            name = ActiveQuery.PARAM_FILTER_FIELD,
+            in = ParameterIn.QUERY,
+            description = "Filtered field; one of the sort fields",
+            schema =
+                @Schema(
+                    type = "string",
+                    allowableValues = {
+                      "id",
+                      "username",
+                      "clientHost",
+                      "targetHost",
+                      "targetPort",
+                      "openedAt",
+                      "bytesRead",
+                      "bytesWritten"
+                    })),
+        @Parameter(
+            name = ActiveQuery.PARAM_FILTER_OPERATOR,
+            in = ParameterIn.QUERY,
+            description =
+                "Text fields (id, username, clientHost, targetHost): contains, doesNotContain,"
+                    + " equals, doesNotEqual, startsWith, endsWith, isEmpty, isNotEmpty, isAnyOf."
+                    + " Numeric fields (targetPort, bytesRead, bytesWritten): =, !=, >, >=, <, <=,"
+                    + " isEmpty, isNotEmpty, isAnyOf. openedAt: is, not, after, onOrAfter, before,"
+                    + " onOrBefore, isEmpty, isNotEmpty.",
+            schema = @Schema(type = "string")),
+        @Parameter(
+            name = ActiveQuery.PARAM_FILTER_VALUE,
+            in = ParameterIn.QUERY,
+            description =
+                "Filter value: exactly one for scalar operators, repeated for isAnyOf, omitted for"
+                    + " isEmpty/isNotEmpty",
+            explode = Explode.TRUE,
+            array = @ArraySchema(schema = @Schema(type = "string")))
+      })
+  @SecurityRequirement(name = "Basic Authentication")
+  @ApiResponse(responseCode = "200")
+  @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(hidden = true)))
+  @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(hidden = true)))
+  @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(hidden = true)))
+  // </editor-fold>
+  @GetMapping(path = "/active", produces = APPLICATION_JSON_VALUE)
+  public ActivePage listActive(
+      @Parameter(hidden = true) @RequestParam MultiValueMap<String, String> params,
+      Authentication authentication) {
+    return soht2Service.listActive(ActiveQuery.fromRequest(params), authentication);
   }
 
   /**

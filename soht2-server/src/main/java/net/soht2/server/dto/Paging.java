@@ -21,7 +21,7 @@ import org.springframework.data.domain.Sort;
 
 @Data
 @Accessors(fluent = true)
-public sealed class Paging<S extends SortingField> permits HistoryPaging {
+public sealed class Paging<S extends SortingField> permits HistoryPaging, ActivePaging {
 
   @NotNull @JsonProperty(required = true)
   private final int pageNumber;

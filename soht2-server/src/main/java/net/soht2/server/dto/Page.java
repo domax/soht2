@@ -11,7 +11,7 @@ import lombok.experimental.Accessors;
 @Data
 @Accessors(fluent = true)
 @JsonPropertyOrder(alphabetic = true)
-public sealed class Page<T, S extends SortingField> permits HistoryPage {
+public sealed class Page<T, S extends SortingField> permits HistoryPage, ActivePage {
 
   @JsonProperty private final Paging<S> paging;
   @JsonProperty private final Long totalItems;
