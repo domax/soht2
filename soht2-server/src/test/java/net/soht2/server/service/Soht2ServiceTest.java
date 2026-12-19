@@ -74,6 +74,8 @@ class Soht2ServiceTest {
 
   @MockitoBean Soht2UserService soht2UserService;
 
+  @MockitoBean ConnectionChangeNotifier connectionChangeNotifier;
+
   int socketTimeout;
   int bufferSize;
   Authentication authentication;
@@ -713,6 +715,24 @@ class Soht2ServiceTest {
     try (val ignored = echoServer();
         val sc = openConnection()) {
       assertThat(sc.isTcpNoDelay()).isTrue();
+    }
+  }
+
+  @Test
+  void testOpen_notifiesConnectionsChangedForOwner() {
+    try (val ignored = echoServer();
+        val ignored1 = openConnection()) {
+      verify(connectionChangeNotifier).notifyConnectionsChanged("system");
+    }
+  }
+
+  @Test
+  void testClose_notifiesConnectionsChangedForOwner() {
+    try (val ignored = echoServer();
+        val sc = openConnection()) {
+      sc.close();
+      // open and close each notify once: the connection lifecycle is wired end to end
+      verify(connectionChangeNotifier, times(2)).notifyConnectionsChanged("system");
     }
   }
 

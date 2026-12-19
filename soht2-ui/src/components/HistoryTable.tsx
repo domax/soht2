@@ -137,7 +137,7 @@ export default function HistoryTable({
       return JSON.stringify(params) === JSON.stringify(np) ? params : np;
     });
   }, [filterModel]);
-  useDebounce(700, handleFilterModel, [handleFilterModel]);
+  useDebounce(750, handleFilterModel, [handleFilterModel]);
 
   useEffect(() => {
     if (onSettingsChange) onSettingsChange({ visibility, requestParams });

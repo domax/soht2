@@ -72,6 +72,12 @@ public class Soht2ServerConfig implements InitializingBean {
   /** The time-to-live (TTL) for user cache entries. */
   private Duration userCacheTtl = Duration.ofMinutes(10);
 
+  /**
+   * The time-to-live (TTL) for WebSocket handshake tickets. A ticket is single-use and expires
+   * after this time.
+   */
+  private Duration wsTicketTtl = Duration.ofSeconds(30);
+
   /** Properties for managing abandoned connections. */
   private AbandonedConnectionsProperties abandonedConnections =
       new AbandonedConnectionsProperties();
@@ -104,6 +110,9 @@ public class Soht2ServerConfig implements InitializingBean {
     Assert.isTrue(
         maxRequestSize != null && maxRequestSize.toBytes() > 0,
         "soht2.server.max-request-size must be positive");
+    Assert.isTrue(
+        wsTicketTtl != null && wsTicketTtl.isPositive(),
+        "soht2.server.ws-ticket-ttl must be positive");
     Assert.isTrue(
         history.getQueueCapacity() > 0, "soht2.server.history.queue-capacity must be positive");
     Assert.isTrue(

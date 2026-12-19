@@ -72,7 +72,11 @@ class Soht2ServiceActiveTest {
                     .map(n -> Soht2User.builder().username(n).role(UserEntity.ROLE_USER).build())
                     .toList());
     soht2Service =
-        new Soht2Service(new Soht2ServerConfig(), soht2UserService, mock(Soht2HistoryWriter.class));
+        new Soht2Service(
+            new Soht2ServerConfig(),
+            soht2UserService,
+            mock(Soht2HistoryWriter.class),
+            mock(ConnectionChangeNotifier.class));
     connections =
         (Map<UUID, ServerConnection>) ReflectionTestUtils.getField(soht2Service, "connections");
   }

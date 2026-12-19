@@ -12,6 +12,7 @@ Tips & Tricks for SOHT2 Server
     * [Active Connections Paging](#active-connections-paging)
   * [Authentication Cache](#authentication-cache)
   * [Duplex Transport](#duplex-transport)
+  * [WebSocket Connection Signals](#websocket-connection-signals)
   * [Actuator Endpoints](#actuator-endpoints)
   * [CORS for UI Development](#cors-for-ui-development)
   * [Tunnel Request Size](#tunnel-request-size)
@@ -291,6 +292,24 @@ remote host sends data, closes its connection, or `soht2.server.download-hold-ti
 * **Buffer size.** `read-buffer-size` (default `1MB` on server and client) caps the data per
   request. Bursts already waiting on the socket are combined into one request, up to this size.
 
+WebSocket Connection Signals
+----------------------------
+
+The UI pushes connection change signals over WebSocket so open/close events refresh the
+connections table without polling. The client requests a single-use ticket from
+`POST /api/ws-ticket` and opens the WebSocket at `/ws/connections?ticket=...`.
+
+* Tickets are single-use and expire after `soht2.server.ws-ticket-ttl` (default `PT30S`). Expired
+  or reused tickets are rejected during the handshake.
+* The handshake requires an authenticated user; anonymous ticket requests and handshakes are
+  rejected.
+* Handshakes from a different origin than the server (e.g. the UI in dev mode) require the origin
+  in `soht2.server.cors.allowed-origins`; same-origin handshakes are always allowed.
+* Reverse proxies in front of the server must allow WebSocket upgrades; keep proxy timeouts and
+  upgrade headers enabled (e.g. Nginx `proxy_read_timeout` and `proxy_set_header Upgrade ...`).
+* The client coalesces bursts of signals into a single refresh and pauses refreshes while the user
+  interacts with filters or menus, without dropping the socket.
+
 Actuator Endpoints
 ------------------
 
@@ -325,7 +344,9 @@ soht2.server.cors.allowed-origins:
   - http://localhost:5173
 ```
 
-Only listed origins get CORS access; credentials are not allowed for cross-origin requests.
+Only listed origins get CORS access; credentials are not allowed for cross-origin requests. The
+same list also governs the WebSocket handshake origin (see
+[WebSocket Connection Signals](#websocket-connection-signals)).
 
 Tunnel Request Size
 -------------------

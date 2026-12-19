@@ -57,6 +57,7 @@ public class Soht2Service {
   private final Soht2ServerConfig soht2ServerConfig;
   private final Soht2UserService soht2UserService;
   private final Soht2HistoryWriter soht2HistoryWriter;
+  private final ConnectionChangeNotifier connectionChangeNotifier;
 
   /**
    * Opens a new SOHT2 connection and adds it to the connection pool.
@@ -94,6 +95,7 @@ public class Soht2Service {
               + e.getMessage());
     }
     connections.put(soht2.id(), connection);
+    connectionChangeNotifier.notifyConnectionsChanged(ownerUsername(soht2));
     return updateConnectionWithUser(connection, authentication);
   }
 
@@ -617,7 +619,18 @@ public class Soht2Service {
             .withClosedAt(LocalDateTime.now(ZoneId.systemDefault()))
             .withBytesExchanged(connection.bytesRead(), connection.bytesWritten());
     connections.remove(soht2.id());
+    connectionChangeNotifier.notifyConnectionsChanged(ownerUsername(soht2));
     if (soht2ServerConfig.getHistory().isEnable()) soht2HistoryWriter.enqueue(soht2);
+  }
+
+  /**
+   * Returns the owner username of a connection, or {@code null} when the connection has no user.
+   *
+   * @param soht2 the connection details
+   * @return the owner username, possibly {@code null}
+   */
+  private static @Nullable String ownerUsername(Soht2Connection soht2) {
+    return ofNullable(soht2.user()).map(Soht2User::username).orElse(null);
   }
 
   private static String connectionIdMsg(UUID connectionId, String... msg) {

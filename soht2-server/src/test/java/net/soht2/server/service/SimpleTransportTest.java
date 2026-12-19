@@ -52,7 +52,7 @@ class SimpleTransportTest {
     when(users.getCachedUserEntity(anyString()))
         .thenReturn(Optional.of(UserEntity.builder().name("test").role("ADMIN").build()));
     val history = mock(Soht2HistoryWriter.class);
-    val service = new Soht2Service(config, users, history);
+    val service = new Soht2Service(config, users, history, mock(ConnectionChangeNotifier.class));
     val authentication = new TestingAuthenticationToken("test", "test", "ADMIN");
     val opened = new ConcurrentLinkedQueue<ServerConnection>();
     val otherCompleted = new CountDownLatch(1);

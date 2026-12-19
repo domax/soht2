@@ -127,6 +127,11 @@ type Query = Record<string, QueryValue>;
 
 const CSRF_COOKIE_NAME = 'XSRF-TOKEN';
 const CSRF_HEADER_NAME = 'X-XSRF-TOKEN';
+// The server skips CSRF protection for requests carrying this header (see SecurityConfig);
+// it is sent only in dev mode, where the UI runs on a separate origin and the browser
+// does not persist the CSRF cookie.
+const CLIENT_HEADER_NAME = 'X-SOHT2-Client';
+const CLIENT_HEADER_VALUE = 'soht2-client';
 
 class HttpClient {
   private readonly baseUrl: string;
@@ -154,6 +159,7 @@ class HttpClient {
     if (includeCsrf) {
       const csrfToken = this.csrfToken();
       if (csrfToken) headers[CSRF_HEADER_NAME] = csrfToken;
+      if (import.meta.env.DEV) headers[CLIENT_HEADER_NAME] = CLIENT_HEADER_VALUE;
     }
     return { ...headers, ...extra };
   }
@@ -228,9 +234,48 @@ class HttpClient {
 
 // Export a singleton client with defaults; consumers may create their own.
 const apiOrigin = import.meta.env.VITE_APP_API_ORIGIN;
-export const httpClient = new HttpClient({
-  baseUrl: `${apiOrigin.length > 0 ? apiOrigin : (globalThis as WindowProps).__CONTEXT_PATH__}`,
-});
+/** The resolved API base: an explicit origin in dev, the context path when same-origin. */
+export const apiBaseUrl: string =
+  apiOrigin.length > 0 ? apiOrigin : ((globalThis as WindowProps).__CONTEXT_PATH__ ?? '');
+export const httpClient = new HttpClient({ baseUrl: apiBaseUrl });
+
+/**
+ * Builds an absolute ws(s) URL for a path under the API base.
+ *
+ * <p>Uses the explicit dev API origin when set (the UI runs on a separate origin there),
+ * otherwise derives the scheme and host from the current location, matching {@link httpClient}.
+ */
+export function wsUrl(path: string, query?: Record<string, string>): string {
+  const base = apiBaseUrl.startsWith('http')
+    ? apiBaseUrl.replace(/^http/, 'ws')
+    : `${globalThis.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${globalThis.location.host}${apiBaseUrl}`;
+  const url = new URL(base + path, globalThis.location.origin);
+  if (query) {
+    for (const [k, v] of Object.entries(query)) url.searchParams.append(k, v);
+  }
+  return url.toString();
+}
+
+// ===== WebSocket API =====
+/** A connection change signal pushed to subscribed WebSocket clients. */
+export interface WsSignal {
+  type: string;
+}
+
+/** A single-use WebSocket handshake ticket issued by the server. */
+export interface WsTicket {
+  ticket: string;
+}
+
+export const WsApi = {
+  /**
+   * POST /api/ws-ticket - issues a single-use WebSocket handshake ticket bound to the current
+   * user. The ticket is presented as a query parameter on the WebSocket handshake.
+   */
+  issueTicket: async (client: HttpClient = httpClient): Promise<WsTicket> => {
+    return client.postJson<WsTicket>('/api/ws-ticket', undefined);
+  },
+};
 
 // ===== UserController API =====
 export const UserApi = {

@@ -8,10 +8,12 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
 - `soht2-common` — shared library: DTOs, compression, utilities (used by client and server).
 - `soht2-server` — Spring Boot 4.1 server: receives tunnel requests, forwards them to remote hosts.
   Uses Spring Security, Data JPA + H2 (file DB), Flyway, Caffeine cache, springdoc OpenAPI,
-  Thymeleaf. Defaults: `src/main/resources/application.yaml`; release/runtime overrides are
-  typically provided via external `application-server.yaml` next to the JAR (see root `README.md`).
-  Only the actuator `health` endpoint is exposed anonymously; other actuator endpoints require
-  `ADMIN`. CORS is disabled unless `soht2.server.cors.allowed-origins` lists the origin.
+  Thymeleaf, and Spring WebSocket (connection change signals). Defaults:
+  `src/main/resources/application.yaml`; release/runtime overrides are typically provided via
+  external `application-server.yaml` next to the JAR (see root `README.md`). Only the actuator
+  `health` endpoint is exposed anonymously; other actuator endpoints require `ADMIN`. CORS is
+  disabled unless `soht2.server.cors.allowed-origins` lists the origin; the same origin list also
+  governs the WebSocket handshake origin.
 - `soht2-client` — Spring Boot 4.1 client: opens local ports, tunnels through the server over HTTP.
   Defaults: `src/main/resources/application.yaml`; release/runtime overrides are typically provided
   via external `application-client.yaml` next to the JAR (see root `README.md`). The default
@@ -94,6 +96,14 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
   see only their own. The older unbounded `GET /api/connection` remains deprecated but supported for
   compatibility. See `ConnectionController.listActive` and `doc/tips-server.md` for the supported
   fields/operators and response shape.
+- The Connections UI can refresh live over WebSocket: the browser requests a short-lived,
+  single-use ticket from `POST /api/ws-ticket` (`soht2.server.ws-ticket-ttl`, default `PT30S`)
+  and opens `/ws/connections?ticket=...`. Signals are scoped to the subscriber's role (admins see
+  all changes, other users only their own) and carry no connection data. Server side:
+  `WebSocketConfig`, `WsTicketHandshakeInterceptor`, `WsTicketService`,
+  `ConnectionChangeNotifier`; UI side: `src/hooks/useWebSocket.ts`. See
+  `openspec/specs/live-connection-updates/` and `doc/tips-server.md`; reverse proxies in front of
+  the server must allow WebSocket upgrades.
 - Duplex protocol constants (header names `X-SOHT2-Transport` / `X-SOHT2-Seq` / `X-SOHT2-EOS`,
   `upload`/`download` path suffixes, `TransportType` enum) live in
   `soht2-common/src/main/java/net/soht2/common/dto/Soht2Protocol.java`; both sides import them, so
@@ -108,8 +118,9 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
   best-effort off the close path via the async `Soht2HistoryWriter` (bounded queue, drops records
   with a warning when full).
 - UI code follows a fixed layout: typed API client and DTOs in `src/api/soht2Api.ts`,
-  cross-component notifications as custom events in `src/api/appEvents.ts`, lazy-loaded pages in
-  `src/pages/`, MUI components in `src/components/` and `src/controls/`.
+  cross-component notifications as custom events in `src/api/appEvents.ts`, shared hooks in
+  `src/hooks/`, lazy-loaded pages in `src/pages/`, MUI components in `src/components/` and
+  `src/controls/`.
 - The server enables virtual threads because duplex downloads may be held while waiting for remote
   data (`soht2-server/src/main/resources/application.yaml`).
 - Non-trivial changes follow the OpenSpec workflow configured in `openspec/config.yaml`: plan with
@@ -121,7 +132,7 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
   `proposal.md`, `specs/`, `tasks.md`, and `design.md` when architectural decisions are needed;
   implementation follows `tasks.md` in order. Completed changes move to `openspec/changes/archive/`
   and their capabilities are reflected in `openspec/specs/` (e.g. `tunnel-transport`,
-  `csrf-protection`, `connection-history`).
+  `csrf-protection`, `connection-history`, `live-connection-updates`).
 - README docs: root README for config reference; `doc/tips-server.md`, `doc/tips-client.md` for
   tips.
 - Change admin password right after first server start; never commit H2 DB files (`soht2.mv.db`,

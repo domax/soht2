@@ -20,19 +20,7 @@ this codebase, e.g.:
 * Convention changes: new patterns, deprecated practices, renamed files/directories
 * New integration points or external dependencies
 
-Source existing AI conventions from (do one glob search):
-
-* `**/{.github/copilot-instructions.md`
-* `AGENT.md`
-* `AGENTS.md`
-* `CLAUDE.md`
-* `.cursorrules`
-* `.windsurfrules`
-* `.clinerules`
-* `.cursor/rules/**`
-* `.windsurf/rules/**`
-* `.clinerules/**`
-* `README.md`
+Source existing AI conventions from `**/{.github/copilot-instructions.md,AGENT.md,AGENTS.md,CLAUDE.md,.cursorrules,.windsurfrules,.clinerules,.cursor/rules/**,.windsurf/rules/**,.clinerules/**,README.md,doc/*.md,openspec/specs/**`} (do one glob search).
 
 Apply minimal, surgical updates. Follow these guidelines (read more at https://agents.md/):
 

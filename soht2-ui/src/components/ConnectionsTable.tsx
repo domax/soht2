@@ -35,7 +35,7 @@ import {
 } from '../api/soht2Api';
 import { getDataGridStyle, formatBytes, formatDateTime } from '../api/functions';
 import { ConnectionChangedEvent, dispatchAppErrorEvent } from '../api/appEvents';
-import { useDebounce, useEventListener, useInterval } from '../hooks';
+import { useDebounce, useEventListener, useInterval, useTimeout, useWebSocket } from '../hooks';
 import HeaderMenuButton from '../controls/HeaderMenuButton';
 import ConnectionCloseDialog from './ConnectionCloseDialog';
 import { useTheme } from '@mui/material/styles';
@@ -65,13 +65,23 @@ export type ConnectionFilter = {
 
 export type ConnectionPagination = { page: number; pageSize: number };
 
+/** The refresh behavior of the connections table. */
+export type RefreshMode = 'manual' | 'automatic' | 'live';
+
 export type ConnectionSettings = {
   sorting: ConnectionsSorting;
   visibility: ConnectionVisibility;
   filters: ConnectionFilter[];
-  autoRefresh: boolean;
+  /** The refresh mode; `automatic` preserves the legacy toggle behavior. */
+  refreshMode?: RefreshMode;
   pagination?: ConnectionPagination;
 };
+
+/** Normalizes legacy settings (`autoRefresh`) or current settings into a refresh mode. */
+function toRefreshMode(settings?: Partial<ConnectionSettings> | null): RefreshMode {
+  const mode = settings?.refreshMode;
+  return mode ? mode : 'manual';
+}
 
 function toConnectionFilters(m?: GridFilterModel): ConnectionFilter[] {
   return (m?.items ?? []).flatMap<ConnectionFilter>(({ field, operator, value }) =>
@@ -118,8 +128,9 @@ export default function ConnectionsTable({
     pageSize: initSettings?.pagination?.pageSize ?? DEF_CONN_PG_SZ,
   }));
 
-  const [autoRefresh, setAutoRefresh] = useState(initSettings?.autoRefresh ?? false);
+  const [refreshMode, setRefreshMode] = useState<RefreshMode>(() => toRefreshMode(initSettings));
   const [bypassCounter, setBypassCounter] = useState(0);
+  const [filtersDirty, setFiltersDirty] = useState(false);
 
   const [closeConnectionOpen, setCloseConnectionOpen] = useState(false);
 
@@ -139,6 +150,7 @@ export default function ConnectionsTable({
   const inFlightRef = useRef<{ key: string; followUp: boolean } | null>(null);
   const skipKeyRef = useRef<string | null>(null);
   const mountedRef = useRef(false);
+  const loadingRef = useRef(false);
 
   const load = useCallback((q: ActiveRequestParams, followUp: boolean = false) => {
     const key = JSON.stringify(q);
@@ -152,6 +164,7 @@ export default function ConnectionsTable({
     const entry = { key, followUp: false };
     inFlightRef.current = entry;
     setLoading(true);
+    loadingRef.current = true;
     const isCurrent = () => mountedRef.current && generation === generationRef.current;
     ConnectionApi.active(q)
       .then(res => {
@@ -181,6 +194,7 @@ export default function ConnectionsTable({
         if (!isCurrent()) return;
         inFlightRef.current = null;
         setLoading(false);
+        loadingRef.current = false;
         if (entry.followUp) load(queryRef.current);
       });
   }, []);
@@ -214,9 +228,35 @@ export default function ConnectionsTable({
   const [setRefresh, cancelRefresh] = useInterval(5000, refresh);
 
   useEffect(() => {
-    if (autoRefresh && !bypassCounter) setRefresh();
+    if (refreshMode === 'automatic' && !bypassCounter) setRefresh();
     return cancelRefresh;
-  }, [autoRefresh, setRefresh, cancelRefresh, bypassCounter]);
+  }, [refreshMode, setRefresh, cancelRefresh, bypassCounter]);
+
+  // Live refresh: gated by the pause conditions, coalesced by a short debounce, driven by the
+  // WebSocket signal stream. Pausing never closes the socket.
+  const liveRefresh = useCallback(() => {
+    if (refreshMode !== 'live') return;
+    if (bypassCounter > 0) return;
+    if (filtersDirty) return;
+    if (loadingRef.current) return;
+    load(queryRef.current, true);
+  }, [bypassCounter, filtersDirty, load, refreshMode]);
+
+  const [scheduleLiveRefresh, cancelLiveRefresh] = useTimeout(750, liveRefresh);
+  useEffect(() => cancelLiveRefresh, [cancelLiveRefresh]);
+
+  const handleWsSignal = useCallback(() => scheduleLiveRefresh(), [scheduleLiveRefresh]);
+
+  const { state: wsState } = useWebSocket(true, handleWsSignal);
+
+  useEffect(() => {
+    if (wsState === 'open') {
+      setRefreshMode('live');
+    } else if (wsState === 'error') {
+      // live is unavailable: fall back to manual refresh
+      setRefreshMode('manual');
+    }
+  }, [wsState]);
 
   const handleBypassCounterOpen = useCallback(() => setBypassCounter(v => v + 1), []);
   const handleBypassCounterClose = useCallback(
@@ -239,8 +279,12 @@ export default function ConnectionsTable({
     handleMenuHeaderClose();
     refresh();
   }, [handleMenuHeaderClose, refresh]);
-  const handleToggleAutoRefresh = useCallback(() => {
-    setAutoRefresh(prev => !prev);
+  const handleToggleAutomaticRefresh = useCallback(() => {
+    setRefreshMode(prev => (prev === 'automatic' ? 'manual' : 'automatic'));
+    handleMenuHeaderClose();
+  }, [handleMenuHeaderClose]);
+  const handleToggleLiveRefresh = useCallback(() => {
+    setRefreshMode(prev => (prev === 'live' ? 'manual' : 'live'));
     handleMenuHeaderClose();
   }, [handleMenuHeaderClose]);
 
@@ -257,8 +301,8 @@ export default function ConnectionsTable({
 
   useEffect(() => {
     if (onSettingsChange)
-      onSettingsChange({ sorting, visibility, filters, autoRefresh, pagination });
-  }, [autoRefresh, filters, onSettingsChange, pagination, sorting, visibility]);
+      onSettingsChange({ sorting, visibility, filters, refreshMode, pagination });
+  }, [refreshMode, filters, onSettingsChange, pagination, sorting, visibility]);
 
   const sortModel: GridSortModel = useMemo(() => {
     if (!sorting.column || !sorting.direction) return [];
@@ -286,16 +330,18 @@ export default function ConnectionsTable({
   const handleFilterModelChange = useCallback((m: GridFilterModel) => {
     setFilterModel(m);
     setFilters(toConnectionFilters(m));
+    setFiltersDirty(true);
   }, []);
 
-  // Apply only complete filters, after the same 700 ms debounce History uses.
+  // Apply only complete filters, after the same 750 ms debounce History uses.
   const applyFilters = useCallback(() => {
+    setFiltersDirty(false);
     const next = toActiveFilter(filters);
     if (sameFilter(appliedFilter, next)) return;
     setAppliedFilter(next);
     setPagination(p => (p.page === 0 ? p : { ...p, page: 0 }));
   }, [appliedFilter, filters]);
-  useDebounce(700, applyFilters, [applyFilters]);
+  useDebounce(750, applyFilters, [applyFilters]);
 
   const rows = useMemo(
     () => connections.map(c => ({ ...c, username: c.user?.username ?? '' })),
@@ -434,17 +480,31 @@ export default function ConnectionsTable({
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
         keepMounted>
-        <MenuItem onClick={handleManualRefresh} disabled={autoRefresh}>
+        <MenuItem onClick={handleManualRefresh}>
           <ListItemIcon>
             <RefreshIcon fontSize="small" />
           </ListItemIcon>
           Refresh
         </MenuItem>
-        <MenuItem onClick={handleToggleAutoRefresh}>
+        <MenuItem onClick={handleToggleAutomaticRefresh} disabled={refreshMode === 'live'}>
           <ListItemIcon>
-            {autoRefresh ? <ToggleOffIcon fontSize="small" /> : <ToggleOnIcon fontSize="small" />}
+            {refreshMode === 'automatic' ? (
+              <ToggleOnIcon fontSize="small" />
+            ) : (
+              <ToggleOffIcon fontSize="small" />
+            )}
           </ListItemIcon>
-          {`Automatic Refresh ${autoRefresh ? 'Off' : 'On'}`}
+          {`Automatic Refresh: ${refreshMode === 'automatic' ? 'On' : 'Off'}`}
+        </MenuItem>
+        <MenuItem onClick={handleToggleLiveRefresh} disabled={wsState !== 'open'}>
+          <ListItemIcon>
+            {refreshMode === 'live' ? (
+              <ToggleOnIcon fontSize="small" />
+            ) : (
+              <ToggleOffIcon fontSize="small" />
+            )}
+          </ListItemIcon>
+          {`Live Refresh: ${refreshMode === 'live' ? 'On' : 'Off'}`}
         </MenuItem>
       </Menu>
 

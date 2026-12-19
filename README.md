@@ -88,6 +88,7 @@ Both the client and server components can be run using Java, so on both sides yo
       read-buffer-size: 1MB                        # Size of the read buffer for socket connections
       max-request-size: 4MB                        # Max request body (received and decompressed)
       user-cache-ttl: PT10M                        # TTL for user and verified-credential cache
+      ws-ticket-ttl: PT30S                         # TTL for WebSocket connection-change tickets
       database-path: ./soht2                       # Path to the database file
       admin-username: "${SOHT2_USR}"               # Username for the admin user
       default-admin-password: "${SOHT2_PWD}"       # Default password for the admin user
@@ -112,6 +113,12 @@ Both the client and server components can be run using Java, so on both sides yo
    request for up to `soht2.server.download-hold-timeout`. Any reverse proxy in front of the server
    must allow requests to last longer than this hold time (e.g. Nginx `proxy_read_timeout`, 60s by
    default).
+
+   The UI subscribes to connection change signals over WebSocket: it requests a single-use ticket
+   from `POST /api/ws-ticket` and opens the socket at `/ws/connections?ticket=...`. Tickets expire
+   after `soht2.server.ws-ticket-ttl` (default `PT30S`). Reverse proxies in front of the server must
+   allow WebSocket upgrades. Handshakes from a different origin than the server (e.g. the UI in dev
+   mode) require the origin in `soht2.server.cors.allowed-origins`.
 
    Opening a connection to a target host that does not answer fails after
    `soht2.server.target-connect-timeout` with the same error response as a refused connection.

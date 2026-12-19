@@ -57,6 +57,11 @@ public class SecurityConfig {
                 .hasAuthority(ROLE_ADMIN)
                 .requestMatchers("/api/**")
                 .authenticated()
+                // the WebSocket handshake is reachable at the HTTP level;
+                // WsTicketHandshakeInterceptor enforces the single-use ticket,
+                // so no signals reach an unauthenticated subscriber
+                .requestMatchers("/ws/**")
+                .permitAll()
                 .anyRequest()
                 .permitAll())
         .build();

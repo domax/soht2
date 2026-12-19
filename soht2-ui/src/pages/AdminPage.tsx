@@ -30,7 +30,7 @@ export default function AdminPage({ user }: Readonly<{ user?: Soht2User | null }
     sorting: { column: 'openedAt', direction: 'desc' },
     visibility: {},
     filters: [],
-    autoRefresh: false,
+    refreshMode: 'manual',
     pagination: { page: 0, pageSize: DEF_CONN_PG_SZ },
   });
 
