@@ -34,5 +34,9 @@ soht2.client:
     initial-delay: PT0.1S
     max-delay: PT1S
     factor: 5
+  stream:
+    ping-interval: PT20S
+    handshake-timeout: PT10S
+    receive-window: 1MB
   disable-ssl-verification: false
   disconnect-on-idle-timeout: PT0S

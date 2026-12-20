@@ -18,11 +18,17 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
   Defaults: `src/main/resources/application.yaml`; release/runtime overrides are typically provided
   via external `application-client.yaml` next to the JAR (see root `README.md`). The default
   `duplex` transport uses separate upload/download HTTP lanes; `simple` remains available for
-  proxies that cannot hold long-lived requests, and the client falls back to it when an older server
-  lacks duplex.
-  Apache HttpClient 5 is the only HTTP transport, customized in `config/HttpClientConfig` for every
-  mode (direct, proxy, SSL verification disabled); the app writes a PID file (`spring.pid.file`,
-  default `./soht2-client.pid`).
+  proxies that cannot hold long-lived requests, and the client falls back to it when the open response
+  does not list duplex in `X-SOHT2-Transports` (older servers and pre-stream clients therefore end
+  up on simple; upgrade them together). The opt-in `stream` transport carries a session over one WebSocket
+  (`/api/connection/{id}/stream`) and falls back to duplex/simple on the same connection when the
+  server does not advertise it in `X-SOHT2-Transports` or the upgrade fails.
+  Apache HttpClient 5 is the HTTP transport for REST calls, customized in `config/HttpClientConfig`
+  for every mode (direct, proxy, SSL verification disabled). The JDK `java.net.http` client
+  (`config/WebSocketClientConfig`) is used only for stream WebSockets; it sets JVM-wide system
+  properties for Basic proxy tunneling auth and disabled hostname verification before the first
+  `java.net.http` use, so its test runs in the separate `jdkHttpClientTest` Gradle task (part of
+  `check`). The app writes a PID file (`spring.pid.file`, default `./soht2-client.pid`).
 - `soht2-ui` — React 19 + TypeScript 5 (Vite) admin UI with MUI and react-router. `npm run build`
   also deploys: copies `dist/` to `soht2-server/src/main/resources/public/` and moves `index.html`
   to `soht2-server/src/main/resources/templates/index.html` (served by Thymeleaf server); these
@@ -104,10 +110,18 @@ client can reach remote hosts (e.g. internal services) without direct exposure.
   `ConnectionChangeNotifier`; UI side: `src/hooks/useWebSocket.ts`. See
   `openspec/specs/live-connection-updates/` and `doc/tips-server.md`; reverse proxies in front of
   the server must allow WebSocket upgrades.
-- Duplex protocol constants (header names `X-SOHT2-Transport` / `X-SOHT2-Seq` / `X-SOHT2-EOS`,
+- Duplex protocol constants (header names `X-SOHT2-Transports` / `X-SOHT2-Seq` / `X-SOHT2-EOS`,
   `upload`/`download` path suffixes, `TransportType` enum) live in
   `soht2-common/src/main/java/net/soht2/common/dto/Soht2Protocol.java`; both sides import them, so
   change them there, never as string literals.
+- Stream transport: frames are encoded by `StreamMessage` (`soht2-common`, DATA /
+  DATA_COMPRESSED / WINDOW with credit-based flow control). Server side: `StreamHandshakeInterceptor`,
+  `StreamWebSocketHandler`, `Soht2StreamService`, server `StreamSession`; client side:
+  `Soht2Client.stream`, client `StreamSession`, wired in `ConnectionService.serve`. Covered by
+  `StreamTransportTest` (server) and `StreamSessionTest` (client, against `StreamServerStub`). Client
+  tests run with `-Djdk.tracePinnedThreads=full`, which can hang the JVM when virtual threads pin, so
+  test stubs use platform threads. See `openspec/changes/add-stream-transport/` (or
+  `openspec/specs/` after archive), `doc/tips-client.md`, and `doc/tips-server.md`.
 - Simple transport terminal states (`Soht2Service.exchange`, client `ConnectionService`): final
   target bytes are returned before EOF; target EOF or target I/O failure closes the connection and
   answers HTTP 410 (`gone`), while an ordinary target read timeout returns an empty 200. The client

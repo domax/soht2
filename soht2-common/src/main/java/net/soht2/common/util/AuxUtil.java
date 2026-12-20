@@ -57,11 +57,29 @@ public final class AuxUtil {
    * @throws IOException if reading from the stream fails
    */
   public static int readAvailable(InputStream in, byte[] buf, int firstRead) throws IOException {
+    return readAvailable(in, buf, firstRead, buf.length);
+  }
+
+  /**
+   * Same as {@link #readAvailable(InputStream, byte[], int)}, but never fills more than {@code
+   * limit} bytes of the buffer.
+   *
+   * @param in the stream to drain
+   * @param buf the buffer whose first {@code firstRead} bytes are already filled
+   * @param firstRead the number of bytes returned by the first read; values {@code <= 0} are
+   *     returned as is, without reading
+   * @param limit the maximum total number of bytes to hold in {@code buf}; capped at its length
+   * @return the total number of bytes in {@code buf}, or {@code firstRead} if it is not positive
+   * @throws IOException if reading from the stream fails
+   */
+  public static int readAvailable(InputStream in, byte[] buf, int firstRead, int limit)
+      throws IOException {
     if (firstRead <= 0) return firstRead;
+    val max = Math.min(limit, buf.length);
     var n = firstRead;
     int available;
-    while (n < buf.length && (available = in.available()) > 0) {
-      val read = in.read(buf, n, Math.min(available, buf.length - n));
+    while (n < max && (available = in.available()) > 0) {
+      val read = in.read(buf, n, Math.min(available, max - n));
       if (read <= 0) break;
       n += read;
     }

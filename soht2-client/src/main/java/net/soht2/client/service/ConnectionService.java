@@ -3,6 +3,7 @@ package net.soht2.client.service;
 
 import static java.util.Optional.ofNullable;
 import static java.util.concurrent.CompletableFuture.runAsync;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static net.soht2.common.util.AuxUtil.readAvailable;
 
 import io.vavr.control.Try;
@@ -18,6 +19,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.net.http.WebSocket;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -28,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import lombok.Builder;
 import lombok.RequiredArgsConstructor;
@@ -62,6 +65,7 @@ public class ConnectionService {
 
   private final AtomicBoolean isRunning = new AtomicBoolean();
   private final AtomicBoolean isFallbackLogged = new AtomicBoolean();
+  private final AtomicBoolean isStreamFallbackLogged = new AtomicBoolean();
   private final Map<UUID, SessionState> sessions = new ConcurrentHashMap<>();
   private final Set<ServerSocket> serverSockets = ConcurrentHashMap.newKeySet();
   private volatile CompletableFuture<Void> listeners = // NOSONAR java:S3077
@@ -227,6 +231,7 @@ public class ConnectionService {
       log.debug("serve: connection={}", state.connection);
 
       if (!isRunning.get()) closeSession(state, "shutdown", new IOException("Client stopped"));
+      else if (isStream(opened) && stream(state)) log.debug("serve: stream ended");
       else if (isDuplex(opened)) duplex(state);
       else exchange(state);
     } catch (Exception e) {
@@ -306,6 +311,69 @@ public class ConnectionService {
     if (idleTimeout.isZero()) return requestedMillis;
     val elapsed = Duration.ofNanos(System.nanoTime() - state.lastTrafficNanos.get());
     return Math.min(requestedMillis, socketTimeoutMillis(idleTimeout.minus(elapsed)));
+  }
+
+  /**
+   * Whether to try the stream transport: it is configured and the server advertised it on open. A
+   * fallback because of a server without stream support is logged once as a warning.
+   *
+   * @param opened the result of opening the connection
+   * @return {@code true} to try the stream upgrade
+   */
+  boolean isStream(OpenResult opened) {
+    if (soht2ClientProperties.getTransport() != TransportType.STREAM) return false;
+    if (opened.stream()) return true;
+    logStreamFallback(opened.connection().id(), "the server does not support it");
+    return false;
+  }
+
+  private void logStreamFallback(UUID connectionId, String reason) {
+    val message = "stream: id={} - {}, falling back to duplex or simple";
+    if (isStreamFallbackLogged.compareAndSet(false, true)) log.warn(message, connectionId, reason);
+    else log.debug(message, connectionId, reason);
+  }
+
+  /**
+   * Upgrades the session to a stream WebSocket within {@code soht2.client.stream.handshake-timeout}
+   * and, when it succeeds, tunnels the session over it until the session ends.
+   *
+   * @param state the session state containing connection and I/O streams
+   * @return {@code true} if the stream session ran; {@code false} if the upgrade failed or timed
+   *     out, so the same connection continues with another transport
+   */
+  @SuppressWarnings("ConstantValue")
+  boolean stream(SessionState state) {
+    val connectionId = state.connection.id();
+    val streamProperties = soht2ClientProperties.getStream();
+    val pingInterval = streamProperties.getPingInterval();
+    val session =
+        StreamSession.builder()
+            .state(state)
+            .bufferSize((int) soht2ClientProperties.getReadBufferSize().toBytes())
+            .window(streamProperties.getReceiveWindow().toBytes())
+            .pingInterval(pingInterval)
+            .wakeMillis(Math.clamp(pingInterval.toMillis() / 2, 1, duplexWakeMillis()))
+            .active(() -> sessions.containsKey(connectionId))
+            .closeLocal(e -> closeLocalSession(state, "stream", e))
+            .checkIdle(() -> checkIdleTimeout(state))
+            .executor(threadExecutor)
+            .build();
+    val upgrade = new AtomicReference<@Nullable CompletableFuture<WebSocket>>();
+    val webSocket =
+        Try.of(() ->
+                soht2Client.stream(connectionId, state.host.getCompression().getType(), session))
+            .andThenTry(upgrade::set)
+            .mapTry(f -> f.get(streamProperties.getHandshakeTimeout().toMillis(), MILLISECONDS))
+            .onFailure(e -> {
+              ofNullable(upgrade.get()).ifPresent(f -> f.cancel(true));
+              logStreamFallback(connectionId, "upgrade failed: " + e);
+            })
+            .getOrNull();
+    if (webSocket == null) return false;
+    log.debug("stream: id={} - upgraded", connectionId);
+    state.stream.set(session);
+    session.run(webSocket);
+    return true;
   }
 
   /**
@@ -488,6 +556,9 @@ public class ConnectionService {
 
     /** The sequence number of the last duplex download request. */
     final AtomicLong downloadSeq = new AtomicLong(0);
+
+    /** The stream session, once the connection is upgraded to the stream transport. */
+    final AtomicReference<@Nullable StreamSession> stream = new AtomicReference<>();
   }
 
   /** Signals that the server has already closed the connection (end-of-stream or gone). */

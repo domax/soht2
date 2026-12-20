@@ -9,11 +9,19 @@ import static org.springframework.http.HttpHeaders.CONTENT_ENCODING;
 
 import io.vavr.control.Try;
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.WebSocket;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import lombok.val;
+import net.soht2.client.config.Soht2ClientConfig;
+import net.soht2.client.config.Soht2ClientProperties;
 import net.soht2.client.config.Soht2ClientProperties.CompressionProperties;
+import net.soht2.common.compress.CompressionType;
 import net.soht2.common.dto.Soht2Connection;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.ParameterizedTypeReference;
@@ -26,7 +34,8 @@ import org.springframework.web.client.RestClient.RequestHeadersSpec.ConvertibleC
 
 /**
  * Client for interacting with the SOHT2 server. Provides methods to open and close connections,
- * exchange data (simple transport), and upload and download data (duplex transport).
+ * exchange data (simple transport), upload and download data (duplex transport), and upgrade a
+ * connection to a WebSocket (stream transport).
  */
 @SuppressWarnings("java:S1075")
 @Slf4j
@@ -45,14 +54,21 @@ public class Soht2Client {
   private static final String PATH_DOWNLOAD_ID = PATH_ID + "/" + PATH_DOWNLOAD;
 
   private final RestClient restClient;
+  private final HttpClient soht2StreamHttpClient;
+  private final Soht2ClientProperties properties;
 
   /**
    * The result of opening a connection.
    *
    * @param connection the opened connection
    * @param duplex whether the server advertised support of the duplex transport
+   * @param stream whether the server advertised support of the stream transport
    */
-  public record OpenResult(Soht2Connection connection, boolean duplex) {}
+  public record OpenResult(Soht2Connection connection, boolean duplex, boolean stream) {
+    public OpenResult(Soht2Connection connection, boolean duplex) {
+      this(connection, duplex, false);
+    }
+  }
 
   /** The kind of response to a duplex download request. */
   public enum DownloadStatus {
@@ -129,15 +145,76 @@ public class Soht2Client {
         .map(entity ->
             new OpenResult(
                 Objects.requireNonNull(entity.getBody()),
-                TRANSPORT_DUPLEX.equalsIgnoreCase(entity.getHeaders().getFirst(HEADER_TRANSPORT))))
+                isAdvertised(entity.getHeaders(), TRANSPORT_DUPLEX),
+                isAdvertised(entity.getHeaders(), TRANSPORT_STREAM)))
         .onSuccess(r ->
             log.atInfo()
-                .setMessage("open: connection={}, duplex={}")
+                .setMessage("open: connection={}, duplex={}, stream={}")
                 .addArgument(r::connection)
                 .addArgument(r::duplex)
+                .addArgument(r::stream)
                 .log())
         .onFailure(
             e -> log.atError().setMessage("open: {}").addArgument(e::toString).setCause(e).log());
+  }
+
+  private static boolean isAdvertised(HttpHeaders headers, String transport) {
+    return ofNullable(headers.get(HEADER_TRANSPORTS)).stream()
+        .flatMap(Collection::stream)
+        .flatMap(v -> Arrays.stream(v.split(",")))
+        .map(String::trim)
+        .anyMatch(transport::equalsIgnoreCase);
+  }
+
+  /**
+   * Upgrades the specified connection to a stream WebSocket ({@code {url}/{id}/stream} with the
+   * {@code ws}/{@code wss} scheme), sending the configured Basic credentials, the non-browser
+   * client identification, and the stream encoding when compression is enabled.
+   *
+   * <p>The upgrade is bounded by {@code soht2.client.stream.handshake-timeout}: the returned future
+   * completes exceptionally on timeout. When the returned future fails or is cancelled, a WebSocket
+   * that is established late is aborted.
+   *
+   * @param connectionId the ID of the connection
+   * @param encoding the compression of {@code DATA_COMPRESSED} messages sent by the client
+   * @param listener the listener receiving WebSocket events
+   * @return a future of the established WebSocket
+   */
+  public CompletableFuture<WebSocket> stream(
+      UUID connectionId, CompressionType encoding, WebSocket.Listener listener) {
+    val uri = streamUri(connectionId);
+    val timeout = properties.getStream().getHandshakeTimeout();
+    log.debug("stream: id={}, uri={}, encoding={}", connectionId, uri, encoding);
+    val builder =
+        soht2StreamHttpClient
+            .newWebSocketBuilder()
+            .connectTimeout(timeout)
+            .header(Soht2ClientConfig.CLIENT_HEADER, Soht2ClientConfig.CLIENT_VALUE);
+    Soht2ClientConfig.basicAuthorization(properties)
+        .ifPresent(auth -> builder.header(HttpHeaders.AUTHORIZATION, auth));
+    if (encoding != CompressionType.NONE)
+      builder.header(HEADER_STREAM_ENCODING, encoding.name().toLowerCase(Locale.ROOT));
+    val handshake = builder.buildAsync(uri, listener);
+    val result = handshake.copy().orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS);
+    result.whenComplete((ws, e) -> {
+      if (e == null) return;
+      log.atWarn()
+          .setMessage("stream: id={} - {}")
+          .addArgument(connectionId)
+          .addArgument(e::toString)
+          .log();
+      handshake.cancel(true);
+      handshake.thenAccept(WebSocket::abort);
+    });
+    return result;
+  }
+
+  URI streamUri(UUID connectionId) {
+    val url = properties.getUrl();
+    val scheme = "https".equalsIgnoreCase(url.getScheme()) ? "wss" : "ws";
+    val path = ofNullable(url.getRawPath()).orElse("").replaceAll("/+$", "");
+    return URI.create(
+        scheme + "://" + url.getRawAuthority() + path + "/" + connectionId + "/" + PATH_STREAM);
   }
 
   /**

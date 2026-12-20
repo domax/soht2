@@ -440,6 +440,7 @@ class SimpleTransportTest {
       properties.getPoll().setMaxDelay(Duration.ofSeconds(1));
     }
 
+    @SuppressWarnings("DataFlowIssue")
     void run(ClientAction action) {
       new ApplicationContextRunner()
           .withConfiguration(
@@ -461,7 +462,7 @@ class SimpleTransportTest {
             client =
                 new ConnectionService(
                     properties,
-                    new Soht2Client(rest),
+                    new Soht2Client(rest, null, properties),
                     context.getBean(PollStrategy.class),
                     threads);
             try {
@@ -516,7 +517,9 @@ class SimpleTransportTest {
             val session = new Session();
             sessions.put(session.id, session);
             if (advertiseDuplex)
-              exchange.getResponseHeaders().set(HEADER_TRANSPORT, TRANSPORT_DUPLEX);
+              exchange
+                  .getResponseHeaders()
+                  .set(HEADER_TRANSPORTS, TRANSPORT_SIMPLE + ", " + TRANSPORT_DUPLEX);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             send(
                 exchange,

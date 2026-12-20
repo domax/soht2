@@ -16,6 +16,7 @@ import java.time.ZonedDateTime;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import lombok.AccessLevel;
@@ -26,6 +27,9 @@ import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
 import lombok.val;
 import net.soht2.common.dto.Soht2Connection;
+import org.jspecify.annotations.Nullable;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.WebSocketSession;
 
 /**
  * Represents a connection to a SOHT2 server, encapsulating the socket and streams for
@@ -69,6 +73,33 @@ public class ServerConnection implements Closeable {
 
   /** Whether a duplex download is currently held on the target read. */
   AtomicBoolean downloadInFlight = new AtomicBoolean();
+
+  /** The transport family a connection is bound to by its first data request or upgrade. */
+  public enum Binding {
+    /** No data request or upgrade yet. */
+    NONE,
+    /** Simple exchange, duplex upload, or duplex download requests (they may mix). */
+    HTTP,
+    /** A stream WebSocket. */
+    STREAM
+  }
+
+  @Getter(AccessLevel.NONE)
+  AtomicReference<Binding> binding = new AtomicReference<>(Binding.NONE);
+
+  /** The stream WebSocket attached to this connection, if any. */
+  @Getter(AccessLevel.NONE)
+  AtomicReference<@Nullable WebSocketSession> stream = new AtomicReference<>();
+
+  /** The stream receive window granted by the client and not yet used, in bytes. */
+  @Getter(AccessLevel.NONE)
+  AtomicLong credits = new AtomicLong();
+
+  @Getter(AccessLevel.NONE)
+  ReentrantLock creditLock = new ReentrantLock();
+
+  @Getter(AccessLevel.NONE)
+  Condition creditChanged = creditLock.newCondition();
 
   @Getter(AccessLevel.NONE)
   AtomicReference<LocalDateTime> lastActivity =
@@ -209,6 +240,114 @@ public class ServerConnection implements Closeable {
     return bytesWritten.get();
   }
 
+  /** Returns the transport family this connection is bound to. */
+  public Binding binding() {
+    return binding.get();
+  }
+
+  /**
+   * Binds the connection to HTTP requests (simple or duplex) unless it is bound to a stream.
+   *
+   * @return {@code true} if the connection is (now) bound to HTTP requests
+   */
+  public boolean bindHttp() {
+    return binding.compareAndSet(Binding.NONE, Binding.HTTP) || binding.get() == Binding.HTTP;
+  }
+
+  /**
+   * Binds the connection to a stream WebSocket; succeeds only for a connection without any previous
+   * data request or upgrade.
+   *
+   * @return {@code true} if this call bound the connection to the stream transport
+   */
+  public boolean bindStream() {
+    return binding.compareAndSet(Binding.NONE, Binding.STREAM);
+  }
+
+  /**
+   * Releases a stream binding that never got a WebSocket attached (a failed upgrade), so the
+   * connection can still be tunneled with HTTP requests.
+   */
+  public void unbindStream() {
+    if (stream.get() == null) binding.compareAndSet(Binding.STREAM, Binding.NONE);
+  }
+
+  /**
+   * Attaches the stream WebSocket to this connection. A connection closed concurrently closes the
+   * WebSocket as well.
+   *
+   * @param session the WebSocket session carrying the stream
+   */
+  public void attachStream(WebSocketSession session) {
+    stream.set(session);
+    if (!isOpened()) closeStream(CloseStatus.GOING_AWAY);
+  }
+
+  /** Checks whether a stream WebSocket is attached to this connection. */
+  public boolean hasStream() {
+    return stream.get() != null;
+  }
+
+  /**
+   * Closes the attached stream WebSocket, if it is still open, with the given status.
+   *
+   * @param status the close status to send
+   */
+  public void closeStream(CloseStatus status) {
+    val session = stream.get();
+    if (session != null && session.isOpen())
+      Try.run(() -> session.close(status))
+          .onFailure(e -> log.debug("closeStream: id={} - {}", soht2().id(), e.toString()));
+  }
+
+  /**
+   * Adds stream receive window credits granted by the client and wakes the waiting sender.
+   *
+   * @param bytes the number of bytes granted; {@code 0} only wakes the sender
+   */
+  public void addCredits(long bytes) {
+    creditLock.lock();
+    try {
+      credits.accumulateAndGet(bytes, (a, b) -> a > Long.MAX_VALUE - b ? Long.MAX_VALUE : a + b);
+      creditChanged.signalAll();
+    } finally {
+      creditLock.unlock();
+    }
+  }
+
+  /**
+   * Waits until stream credits are available, the connection is closed, or the timeout elapses.
+   *
+   * @param timeout the maximum time to wait
+   * @return the available credits; {@code 0} if none became available
+   * @throws InterruptedException if the waiting thread is interrupted
+   */
+  public long awaitCredits(Duration timeout) throws InterruptedException {
+    creditLock.lock();
+    try {
+      var nanos = timeout.toNanos();
+      while (credits.get() == 0 && isOpened() && nanos > 0) nanos = creditChanged.awaitNanos(nanos);
+      return credits.get();
+    } finally {
+      creditLock.unlock();
+    }
+  }
+
+  /**
+   * Consumes stream credits for bytes sent to the client.
+   *
+   * @param bytes the number of bytes sent
+   */
+  public void useCredits(long bytes) {
+    credits.addAndGet(-bytes);
+  }
+
+  /** Returns the stream credits that are currently available. */
+  @SuppressWarnings("unused")
+  public long credits() {
+    return credits.get();
+  }
+
   /**
    * Acquires both locks in a fixed order (write, then read), so a simple exchange never interleaves
    * with a duplex request on the same connection.
@@ -238,7 +377,8 @@ public class ServerConnection implements Closeable {
   /**
    * Closes the connection, releasing resources associated with the socket and streams. Closing an
    * already closed connection has no effect. Threads blocked in a read or write on the target
-   * socket are released with an exception and keep responsibility for unlocking their own locks.
+   * socket are released with an exception and keep responsibility for unlocking their own locks. An
+   * attached stream WebSocket that is still open is closed with {@code 1001} (going away).
    */
   @Override
   public void close() {
@@ -247,6 +387,8 @@ public class ServerConnection implements Closeable {
     Try.run(inputStream::close);
     Try.run(outputStream::close);
     Try.run(socket::close);
+    addCredits(0);
+    closeStream(CloseStatus.GOING_AWAY);
     postCloseAction.accept(this);
   }
 }

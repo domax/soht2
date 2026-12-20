@@ -42,8 +42,27 @@ import org.springframework.web.client.RestClient;
 @EnableConfigurationProperties(Soht2ClientProperties.class)
 public class Soht2ClientConfig {
 
-  private static final String CLIENT_HEADER = "X-SOHT2-Client";
-  private static final String CLIENT_VALUE = "soht2-client";
+  /** The request header that identifies the non-browser SOHT2 client to the server. */
+  public static final String CLIENT_HEADER = "X-SOHT2-Client";
+
+  /** The value of {@link #CLIENT_HEADER}. */
+  public static final String CLIENT_VALUE = "soht2-client";
+
+  /**
+   * Builds the {@code Authorization} header value from the configured server credentials.
+   *
+   * @param properties the client properties
+   * @return the {@code Basic} header value, or empty when the username or password is not set
+   */
+  public static Optional<String> basicAuthorization(Soht2ClientProperties properties) {
+    return Optional.of(
+            Stream.of(properties.getUsername(), properties.getPassword())
+                .filter(StringUtils::hasLength)
+                .toList())
+        .filter(creds -> creds.size() == 2)
+        .map(creds -> Strings.join(creds, ':'))
+        .map(creds -> "Basic " + Base64.getEncoder().encodeToString(creds.getBytes()));
+  }
 
   @Bean
   RestClient restClient(
@@ -55,14 +74,8 @@ public class Soht2ClientConfig {
         .baseUrl(properties.getUrl().toString())
         .defaultHeader(ACCEPT, APPLICATION_JSON_VALUE, APPLICATION_OCTET_STREAM_VALUE)
         .defaultHeader(CLIENT_HEADER, CLIENT_VALUE);
-    Optional.of(
-            Stream.of(properties.getUsername(), properties.getPassword())
-                .filter(StringUtils::hasLength)
-                .toList())
-        .filter(creds -> creds.size() == 2)
-        .map(creds -> Strings.join(creds, ':'))
-        .map(creds -> Base64.getEncoder().encodeToString(creds.getBytes()))
-        .ifPresent(creds -> restClientBuilder.defaultHeader(AUTHORIZATION, "Basic " + creds));
+    basicAuthorization(properties)
+        .ifPresent(auth -> restClientBuilder.defaultHeader(AUTHORIZATION, auth));
 
     return restClientBuilder.build();
   }

@@ -327,6 +327,44 @@ class Soht2ServiceTest {
   }
 
   @Test
+  void testBinding_streamBoundConnectionRejectsHttpRequests() {
+    try (val ignored = echoServer();
+        val sc = openConnection()) {
+      val id = sc.soht2().id();
+      assertThat(sc.bindStream()).isTrue();
+
+      assertConflict(soht2Service.upload(id, 1, new byte[] {1}, null));
+      assertConflict(soht2Service.download(id, 1));
+      assertConflict(soht2Service.exchange(id, new byte[] {1}, null));
+      assertThat(sc.isOpened()).isTrue();
+      assertThat(sc.bytesWritten()).isZero();
+      assertThat(sc.binding()).isEqualTo(ServerConnection.Binding.STREAM);
+    }
+  }
+
+  @Test
+  void testBinding_simpleAndDuplexMixAndBlockStream() {
+    try (val ignored = echoServer();
+        val sc = openConnection()) {
+      val id = sc.soht2().id();
+      val data = new byte[] {1, 2, 3};
+      assertThat(soht2Service.exchange(id, data, null).isSuccess()).isTrue();
+      assertThat(soht2Service.upload(id, 1, data, null).isSuccess()).isTrue();
+      assertThat(soht2Service.download(id, 1).isSuccess()).isTrue();
+      assertThat(sc.binding()).isEqualTo(ServerConnection.Binding.HTTP);
+      assertThat(sc.bindStream()).isFalse();
+    }
+  }
+
+  private static void assertConflict(Try<?> result) {
+    assertThat(result.isFailure()).isTrue();
+    assertThat(result.getCause())
+        .isInstanceOfSatisfying(
+            ResponseStatusException.class,
+            e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+  }
+
+  @Test
   void testDownload_emptyAfterHoldTimeout() {
     soht2ServerConfig.setDownloadHoldTimeout(Duration.ofMillis(500));
     try (val ignored = echoServer();

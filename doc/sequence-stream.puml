@@ -1,0 +1,79 @@
+@startuml
+'https://plantuml.com/sequence-diagram
+title Sequence Diagram for Client-Server SOHT2 Connection\n(Stream Transport)
+hide footbox
+
+'autonumber
+activate "SOHT2 Client"
+
+"SOHT2 Client" -> "Client Socket" **: open socket
+
+"SOHT2 Client" -> "SOHT2 Server" ++: open session (transport: stream)
+"SOHT2 Server" -> "Target Socket" **: open socket
+"SOHT2 Server" --> "SOHT2 Client" --: done (transports: simple, duplex, stream)
+
+"SOHT2 Client" -> "SOHT2 Server" ++: upgrade session to WebSocket
+note right of "SOHT2 Client": on failure or handshake-timeout,\ncontinues with duplex (or simple)
+"SOHT2 Client" <-- "SOHT2 Server": switched to WebSocket
+
+"SOHT2 Client" ->> "SOHT2 Server": WINDOW (receive-window)
+
+alt #AliceBlue exchange
+
+  par #Application upload direction
+
+    loop #WhiteSmoke while connection is open and no errors
+
+      "SOHT2 Client" -> "Client Socket" ++: read buffer
+      note right of "Client Socket": blocks until data arrives
+      "SOHT2 Client" <-- "Client Socket" --: return data_in
+
+      "SOHT2 Client" ->> "SOHT2 Server": DATA (data_in)
+
+      "SOHT2 Server" -> "Target Socket" ++: write data_in
+      "SOHT2 Server" <-- "Target Socket" --: done
+
+    end loop
+
+  else #Technology download direction
+
+    loop #WhiteSmoke while connection is open and no errors
+
+      "SOHT2 Server" -> "Target Socket" ++: read buffer
+      note left of "Target Socket": blocks until data arrives;\nreads no more than granted credits
+      "SOHT2 Server" <-- "Target Socket" --: return data_out
+
+      "SOHT2 Client" <<- "SOHT2 Server": DATA (data_out)
+
+      "SOHT2 Client" -> "Client Socket" ++: write data_out
+      "SOHT2 Client" <-- "Client Socket" --: done
+
+      "SOHT2 Client" ->> "SOHT2 Server": WINDOW (delivered bytes)
+      note right of "SOHT2 Client": optional - once half of receive-window is delivered
+
+    end loop
+
+  else #Lavender keepalive
+
+    loop #WhiteSmoke while connection is open and no errors
+
+      "SOHT2 Client" ->> "SOHT2 Server": ping
+      note right of "SOHT2 Client": optional - if nothing was sent for ping-interval;\nfails if server is silent for 2 × ping-interval
+      "SOHT2 Client" <<- "SOHT2 Server": pong
+
+    end loop
+
+  end par
+
+else #MistyRose on connection close or error
+
+  "SOHT2 Client" <-> "SOHT2 Server": close WebSocket
+  note right of "SOHT2 Client": 1000 on end-of-stream ("eos" from server),\nother codes on errors; no separate close session
+  "SOHT2 Server" -> "Target Socket" !!: close socket
+  deactivate "SOHT2 Server"
+
+  "SOHT2 Client" -> "Client Socket" !!: close socket
+
+end alt
+
+@enduml

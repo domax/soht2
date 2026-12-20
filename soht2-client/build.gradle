@@ -52,8 +52,13 @@ dependencies {
   testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// The JDK java.net.http client reads its JVM-wide system properties once, so tests that depend on
+// them run in their own JVM.
+def jdkHttpClientTests = '**/WebSocketClientConfigTest*'
+
 test {
   useJUnitPlatform()
+  exclude jdkHttpClientTests
 
   // Kill test JVM if it hangs > 30 seconds after tests finish
   jvmArgs '-Dtest.timeout=30'  // custom if you have timeout logic
@@ -65,6 +70,17 @@ test {
   jvmArgs "-javaagent:${configurations.testRuntimeClasspath.find { it.name.contains('mockito-core') }}", '-Xshare:off'
   finalizedBy jacocoTestReport
 }
+
+tasks.register('jdkHttpClientTest', Test) {
+  description = 'Runs tests that need a JVM where the JDK HTTP client was not initialized yet.'
+  group = 'verification'
+  testClassesDirs = sourceSets.test.output.classesDirs
+  classpath = sourceSets.test.runtimeClasspath
+  useJUnitPlatform()
+  include jdkHttpClientTests
+}
+
+check.dependsOn tasks.named('jdkHttpClientTest')
 
 jacocoTestReport {
   dependsOn test

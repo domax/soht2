@@ -7,6 +7,7 @@ Tips & Tricks for SOHT2 Client
   * [Create a Client Launcher](#create-a-client-launcher)
   * [Duplex Transport](#duplex-transport)
   * [Simple Transport](#simple-transport)
+  * [Stream Transport](#stream-transport)
   * [Local Bind Address](#local-bind-address)
   * [Per-Connection Compression](#per-connection-compression)
   * [NTLM Proxies](#ntlm-proxies)
@@ -95,7 +96,8 @@ requests in flight, so data flows in both directions without polling delays.
 * **Rollback.** If a proxy drops long requests, or anything else goes wrong, set
   `soht2.client.transport: simple` in `application-client.yaml` to use the original
   request-per-round-trip transport. The client also falls back to `simple` automatically when the
-  server is older and does not support duplex.
+  open response does not list `duplex` in `X-SOHT2-Transports` (older servers send no such header,
+  so upgrade the server and clients together).
 
 Simple Transport
 ----------------
@@ -120,6 +122,39 @@ and connection opens/cleanup: simple uses one in-flight exchange per session, no
 Increasing the pool cannot eliminate per-session round-trip waits. The server still waits up to
 `soht2.server.socket-read-timeout` when the target is silent, and target data arriving during
 client idle backoff waits for the next poll. Prefer duplex when the intervening proxy supports it.
+
+Stream Transport
+----------------
+
+The opt-in stream transport (`soht2.client.transport: stream`, see
+[README](../README.md#transport)) carries both directions of a session over one WebSocket:
+
+* **When to use.** Use it when the network path allows WebSockets and you want one long-lived
+  socket per session instead of duplex's two HTTP lanes, e.g. for many concurrent interactive
+  sessions. Stay with duplex when a proxy drops or buffers WebSocket traffic.
+* **Proxy requirements.** The WebSocket is opened by the JDK `java.net.http` client, not Apache
+  HttpClient. It uses `soht2.client.proxy` (Basic authentication only), the server credentials,
+  and `disable-ssl-verification`, but not `max-http-connections`,
+  `spring.http.clients.read-timeout`, or `-DsocksProxyHost`. For `https` server URLs the proxy must
+  allow `CONNECT`; for `http` URLs it must pass WebSocket upgrades. Proxy idle timeouts must exceed
+  `soht2.client.stream.ping-interval` (`20s` by default).
+* **Keepalive.** The client pings after `ping-interval` without sending anything and closes the
+  session when the server sends nothing for twice that interval. Pings do not count as traffic
+  for `disconnect-on-idle-timeout`.
+* **Memory.** Each session buffers at most `soht2.client.stream.receive-window` (`1MB` by default)
+  of server data that the local application has not read yet, so the worst case is the number of
+  concurrent sessions × `receive-window`. A slow local reader slows only its own session.
+* **Compression.** With `gzip` or `deflate`, the client compresses its messages of at least
+  `min-request-size`; the server sends data uncompressed.
+* **Fallback.** If the server does not advertise `stream`, or the upgrade fails or takes longer
+  than `soht2.client.stream.handshake-timeout` (`10s` by default), the same connection continues
+  with duplex (or simple, if duplex is not available either). The first fallback is logged as a
+  warning, later ones at DEBUG level. A stream that breaks after the upgrade is not resumed: the
+  local connection is closed, and the application reconnects.
+* **JVM-wide settings.** When a proxy username is set, the client enables Basic authentication for
+  proxy tunneling (`jdk.http.auth.tunneling.disabledSchemes`); when `disable-ssl-verification` is
+  set, it disables hostname verification for the JDK HTTP client
+  (`jdk.internal.httpclient.disableHostnameVerification`). Both apply to the whole JVM.
 
 Local Bind Address
 ------------------

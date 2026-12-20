@@ -76,7 +76,7 @@ class Soht2ClientPropertiesTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"duplex,DUPLEX", "simple,SIMPLE", "SIMPLE,SIMPLE"})
+  @CsvSource({"duplex,DUPLEX", "simple,SIMPLE", "SIMPLE,SIMPLE", "stream,STREAM"})
   void transport_binding(String value, TransportType expected) {
     val source = new MapConfigurationPropertySource(Map.of("soht2.client.transport", value));
     val props = new Binder(source).bind("soht2.client", Soht2ClientProperties.class).get();
@@ -195,5 +195,47 @@ class Soht2ClientPropertiesTest {
     assertThatThrownBy(props::afterPropertiesSet)
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("soht2.client.connections[].compression.min-request-size");
+  }
+
+  @Test
+  void stream_defaultsAndBinding() {
+    val defaults = new Soht2ClientProperties().getStream();
+    assertThat(defaults.getPingInterval()).isEqualTo(Duration.ofSeconds(20));
+    assertThat(defaults.getHandshakeTimeout()).isEqualTo(Duration.ofSeconds(10));
+    assertThat(defaults.getReceiveWindow()).isEqualTo(DataSize.ofMegabytes(1));
+
+    val source =
+        new MapConfigurationPropertySource(
+            Map.of(
+                "soht2.client.stream.ping-interval", "PT5S",
+                "soht2.client.stream.handshake-timeout", "PT2S",
+                "soht2.client.stream.receive-window", "256KB"));
+    val stream =
+        new Binder(source).bind("soht2.client", Soht2ClientProperties.class).get().getStream();
+    assertThat(stream.getPingInterval()).isEqualTo(Duration.ofSeconds(5));
+    assertThat(stream.getHandshakeTimeout()).isEqualTo(Duration.ofSeconds(2));
+    assertThat(stream.getReceiveWindow()).isEqualTo(DataSize.ofKilobytes(256));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "ping-interval,PT0S",
+    "ping-interval,-PT1S",
+    "handshake-timeout,PT0S",
+    "handshake-timeout,-PT1S",
+    "receive-window,0B",
+    "receive-window,-1B"
+  })
+  void afterPropertiesSet_non_positive_stream_setting(String property, String value) {
+    val props = validProperties();
+    val stream = props.getStream();
+    switch (property) {
+      case "ping-interval" -> stream.setPingInterval(Duration.parse(value));
+      case "handshake-timeout" -> stream.setHandshakeTimeout(Duration.parse(value));
+      default -> stream.setReceiveWindow(DataSize.parse(value));
+    }
+    assertThatThrownBy(props::afterPropertiesSet)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("soht2.client.stream." + property);
   }
 }

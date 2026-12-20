@@ -236,10 +236,7 @@ public class Soht2Service {
           .map(v -> v.length)
           .filter(v -> v > 0)
           .ifPresent(v -> log.trace("exchange: id={}, in.length={}, encoding={}", id, v, encoding));
-    return Try.of(() -> ofNullable(connections.get(id)))
-        .filter(Optional::isPresent, () -> gone(connectionIdMsg(id, "not found")))
-        .map(Optional::get)
-        .filter(ServerConnection::isOpened, () -> gone(connectionIdMsg(id)))
+    return findOpenedHttp(id)
         .mapTry(sc -> {
           sc.lockBoth();
           try {
@@ -323,7 +320,7 @@ public class Soht2Service {
         .addArgument(() -> data == null ? 0 : data.length)
         .addArgument(encoding)
         .log();
-    return findOpened(id)
+    return findOpenedHttp(id)
         .andThenTry(sc -> {
           sc.writeLock().lock();
           Try.run(() -> applyUpload(sc, seq, data, encoding))
@@ -361,7 +358,7 @@ public class Soht2Service {
    */
   public Try<DownloadResult> download(UUID id, long seq) {
     log.trace("download: id={}, seq={}", id, seq);
-    return findOpened(id)
+    return findOpenedHttp(id)
         .mapTry(sc -> {
           sc.readLock().lock();
           return Try.of(() -> answerDownload(sc, seq))
@@ -384,11 +381,22 @@ public class Soht2Service {
         });
   }
 
-  private Try<ServerConnection> findOpened(UUID id) {
+  Try<ServerConnection> findOpened(UUID id) {
     return Try.of(() -> ofNullable(connections.get(id)))
         .filter(Optional::isPresent, () -> gone(connectionIdMsg(id, "not found")))
         .map(Optional::get)
         .filter(ServerConnection::isOpened, () -> gone(connectionIdMsg(id)));
+  }
+
+  /**
+   * Finds an opened connection for a simple or duplex request and binds it to HTTP requests.
+   * Answers {@code 409 Conflict}, without closing the connection, if a stream WebSocket owns it.
+   */
+  private Try<ServerConnection> findOpenedHttp(UUID id) {
+    return findOpened(id)
+        .filter(
+            ServerConnection::bindHttp,
+            () -> conflict(connectionIdMsg(id, "is bound to the stream transport")));
   }
 
   private void applyUpload(
@@ -422,7 +430,7 @@ public class Soht2Service {
    *
    * @throws ResponseStatusException with {@code 413 Payload Too Large} if the limit is exceeded
    */
-  private byte[] decompress(ServerConnection sc, byte[] data, @Nullable String encoding) {
+  byte[] decompress(ServerConnection sc, byte[] data, @Nullable String encoding) {
     val maxBytes = soht2ServerConfig.getMaxRequestSize().toBytes();
     try {
       return compressorCache.apply(encoding).decompress(data, maxBytes);
@@ -544,6 +552,8 @@ public class Soht2Service {
         .filter(ServerConnection::isOpened)
         // a held download is live activity even if it has not touched the connection for a while
         .filter(sc -> !sc.downloadInFlight().get())
+        // a stream is closed by the WebSocket read idle timeout instead (pings count as activity)
+        .filter(sc -> !sc.hasStream())
         .peek(sc ->
             log.atDebug()
                 .setMessage("closeAbandonedConnections: id={}, age={}/{}")

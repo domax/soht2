@@ -12,6 +12,7 @@ Tips & Tricks for SOHT2 Server
     * [Active Connections Paging](#active-connections-paging)
   * [Authentication Cache](#authentication-cache)
   * [Duplex Transport](#duplex-transport)
+  * [Stream Transport](#stream-transport)
   * [WebSocket Connection Signals](#websocket-connection-signals)
   * [Actuator Endpoints](#actuator-endpoints)
   * [CORS for UI Development](#cors-for-ui-development)
@@ -291,6 +292,36 @@ remote host sends data, closes its connection, or `soht2.server.download-hold-ti
   unreachable targets; raise it for slow networks.
 * **Buffer size.** `read-buffer-size` (default `1MB` on server and client) caps the data per
   request. Bursts already waiting on the socket are combined into one request, up to this size.
+
+Stream Transport
+----------------
+
+The server also supports the opt-in `stream` transport (`soht2.client.transport: stream`), which
+carries both directions of a session over one WebSocket. The client opens the connection with the
+usual `POST /api/connection` (whose response lists `X-SOHT2-Transports: simple, duplex, stream`)
+and then upgrades at `/api/connection/{id}/stream`.
+
+* **Handshake.** The upgrade is a `GET` under `/api/**`, so it requires the tunnel user's HTTP
+  Basic credentials and the `X-SOHT2-Client: soht2-client` header. It is rejected without switching
+  protocols with `401` (no credentials), `403` (missing client header or another user's
+  connection), `400` (unsupported `X-SOHT2-Stream-Encoding`), `410` (unknown or closed connection),
+  or `409` (the connection already carried simple/duplex requests or a stream). Once a stream is
+  attached, simple and duplex requests for that connection are answered with `409`.
+* **Close codes.** `1000` with reason `eos` after the final target bytes when the target closes;
+  `1001` when the connection is closed on the server (e.g. by an administrator) or the client sent
+  nothing, not even pings, for `soht2.server.abandoned-connections.timeout`; `1002` on a protocol
+  violation; `1009` when a message, or its decompressed content, exceeds
+  `soht2.server.max-request-size` (none of its bytes reach the target); `1011` on a target I/O
+  failure. A session is never resumed; the client closes its local connection.
+* **Flow control.** The server sends target data only within the receive window granted by the
+  client (`soht2.client.stream.receive-window`), in messages of at most `read-buffer-size`.
+* **Reverse proxies.** Allow WebSocket upgrades on `/api/connection/*/stream` (e.g. Nginx
+  `proxy_http_version 1.1` with `proxy_set_header Upgrade $http_upgrade` and
+  `proxy_set_header Connection "upgrade"`), and keep the proxy's idle timeout (e.g. Nginx
+  `proxy_read_timeout`) above the client's `soht2.client.stream.ping-interval` (default `PT20S`).
+  If upgrades are blocked, clients fall back to duplex on the same connection.
+* **Capacity.** Each stream session holds one network connection and one virtual thread on the
+  server, instead of up to two HTTP requests with duplex.
 
 WebSocket Connection Signals
 ----------------------------

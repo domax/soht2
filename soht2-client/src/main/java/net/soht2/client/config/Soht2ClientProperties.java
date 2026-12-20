@@ -135,6 +135,32 @@ public class Soht2ClientProperties implements InitializingBean {
     @ToString.Exclude private String password;
   }
 
+  /**
+   * Properties of the stream transport ({@code soht2.client.transport: stream}).
+   *
+   * <p>The stream transport carries both directions of a session over one WebSocket.
+   */
+  @Data
+  public static class StreamProperties {
+    /**
+     * The interval of WebSocket pings on a stream session that has sent nothing for this long. The
+     * session fails when no message arrives from the server for two intervals.
+     */
+    private Duration pingInterval = Duration.ofSeconds(20);
+
+    /**
+     * The maximum time to wait for the WebSocket upgrade; on timeout the session falls back to
+     * duplex (or simple) on the same connection.
+     */
+    private Duration handshakeTimeout = Duration.ofSeconds(10);
+
+    /**
+     * The reception window of a stream session: the maximum amount of server data that may be in
+     * flight or queued for the local connection.
+     */
+    private DataSize receiveWindow = DataSize.ofMegabytes(1);
+  }
+
   /** The URL of the SOHT2 server API. */
   private URI url = URI.create("http://localhost:8080/api/connection");
 
@@ -153,8 +179,14 @@ public class Soht2ClientProperties implements InitializingBean {
   /** The list of host properties for connections to be established. */
   private Set<HostProperties> connections = new HashSet<>();
 
-  /** The transport used to tunnel sessions: {@code duplex} (default) or {@code simple}. */
+  /**
+   * The transport used to tunnel sessions: {@code duplex} (default), {@code simple}, or {@code
+   * stream}.
+   */
   private TransportType transport = TransportType.DUPLEX;
+
+  /** Properties of the stream transport. */
+  private StreamProperties stream = new StreamProperties();
 
   /** Properties for polling configuration. Used by the simple transport only. */
   private PollProperties poll = new PollProperties();
@@ -200,6 +232,24 @@ public class Soht2ClientProperties implements InitializingBean {
       validateLocalHost(c.getLocalHost());
       validateCompression(c.getCompression());
     });
+    validateStream(stream);
+  }
+
+  private static void validateStream(StreamProperties stream) {
+    Assert.notNull(stream, "soht2.client.stream must not be null");
+    Assert.isTrue(
+        isPositive(stream.getPingInterval()),
+        "soht2.client.stream.ping-interval must be greater than 0");
+    Assert.isTrue(
+        isPositive(stream.getHandshakeTimeout()),
+        "soht2.client.stream.handshake-timeout must be greater than 0");
+    Assert.isTrue(
+        stream.getReceiveWindow() != null && stream.getReceiveWindow().toBytes() > 0,
+        "soht2.client.stream.receive-window must be greater than 0");
+  }
+
+  private static boolean isPositive(Duration duration) {
+    return duration != null && duration.isPositive();
   }
 
   private static void validateCompression(CompressionProperties compression) {

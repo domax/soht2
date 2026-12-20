@@ -56,7 +56,7 @@ exposing them directly to the client.
 
 ![components.png](doc/components.png "Component Diagram for SOHT2 Client-Server Architecture")
 
-SOHT2 supports two transport modes: `duplex` and `simple`.
+SOHT2 supports three transport modes: `duplex`, `simple`, and the opt-in `stream`.
 
 The `duplex` (default) mode uses two independent HTTP lanes for upload and download, allowing for
 simultaneous bidirectional communication:
@@ -67,8 +67,14 @@ The `simple` mode uses a single HTTP request for each round trip, with the clien
 
 ![sequence-simple.png](doc/sequence-simple.png "Sequence Diagram for Client-Server SOHT2 Connection in Simple Mode")
 
+The `stream` mode upgrades the connection to a WebSocket, allowing for bidirectional communication
+over a single socket:
+
+![sequence-stream.png](doc/sequence-stream.png "Sequence Diagram for Client-Server SOHT2 Connection in Stream Mode")
+
 The `duplex` mode is preferred for interactive traffic, while the `simple` mode is suitable for
-scenarios where long-lived connections are not feasible.
+scenarios where long-lived connections are not feasible. The `stream` mode carries both directions
+of a session over a single WebSocket, when every proxy on the way allows WebSocket upgrades.
 
 How to Configure And Run
 ------------------------
@@ -120,6 +126,14 @@ Both the client and server components can be run using Java, so on both sides yo
    allow WebSocket upgrades. Handshakes from a different origin than the server (e.g. the UI in dev
    mode) require the origin in `soht2.server.cors.allowed-origins`.
 
+   The opt-in `stream` transport (see [Transport](#transport)) upgrades each connection to a
+   WebSocket at `/api/connection/{id}/stream`, authenticated with the tunnel user's credentials.
+   Reverse proxies must allow WebSocket upgrades on that path and keep their idle timeout above the
+   client's `soht2.client.stream.ping-interval`; otherwise clients fall back to duplex. A stream
+   client that sends nothing, not even pings, for `soht2.server.abandoned-connections.timeout` is
+   disconnected. See [server tips](doc/tips-server.md#stream-transport) for close codes and
+   handshake errors.
+
    Opening a connection to a target host that does not answer fails after
    `soht2.server.target-connect-timeout` with the same error response as a refused connection.
 
@@ -148,7 +162,7 @@ Both the client and server components can be run using Java, so on both sides yo
     ```yaml
     soht2.client:
       url: https://${SOHT2_SERVER}/api/connection # URL of the SOHT2 server API endpoint
-      transport: duplex               # Tunnel transport (duplex, simple), see "Transport" below
+      transport: duplex               # Tunnel transport (duplex, simple, stream), see "Transport"
       socket-read-timeout: PT0.1S     # Base local-read wait in simple mode; 1ms on active draining
       read-buffer-size: 1MB           # Size of the read buffer; keep below server max-request-size
       username: "${SOHT2_USR}"        # Username for authentication on SOHT2 server
@@ -171,6 +185,10 @@ Both the client and server components can be run using Java, so on both sides yo
         port: 3128                    # Port of the HTTP proxy host
         username: "${PROXY_USR}"      # Optional, enables Basic proxy authentication
         password: "${PROXY_PWD}"      # Optional, enables Basic proxy authentication
+      stream:                         # WebSocket settings - used by the stream transport only
+        ping-interval: PT20S          # Ping when nothing was sent; fail after 2x without a reply
+        handshake-timeout: PT10S      # Max WebSocket upgrade time before falling back
+        receive-window: 1MB           # Max server data buffered per session before local writes
       disable-ssl-verification: false # Disable SSL verification for the connections
       disconnect-on-idle-timeout: P0D # Timeout for closing idle connections; P0D means never
       max-http-connections: 100       # Max concurrent HTTP connections to the server (any mode)
@@ -230,7 +248,7 @@ Both the client and server components can be run using Java, so on both sides yo
 
 ### Transport
 
-The client supports two tunnel transports, selected with `soht2.client.transport`:
+The client supports three tunnel transports, selected with `soht2.client.transport`:
 
 * `duplex` (default) - each session uses two independent HTTP lanes: an upload lane
   (`POST /api/connection/{id}/upload`) that sends local data as soon as it is read, and a download
@@ -243,6 +261,13 @@ The client supports two tunnel transports, selected with `soht2.client.transport
   client polls with the `soht2.client.poll` settings while the session is idle. Final target bytes
   are delivered before graceful EOF; EOF or a target I/O failure terminates the exchange with
   HTTP 410 and closes the session. A healthy target's read timeout still returns an empty success.
+* `stream` (opt-in) - after opening the connection, the client upgrades it to a WebSocket at
+  `/api/connection/{id}/stream` and both directions flow over that one socket for the whole
+  session, with per-session flow control (`soht2.client.stream.receive-window`) and keepalive
+  pings (`soht2.client.stream.ping-interval`). The WebSocket uses the JDK `java.net.http` client
+  with the same `soht2.client.proxy`, credentials, and `disable-ssl-verification` settings; it
+  does not use the Apache HttpClient pool or `spring.http.clients.read-timeout`. Every HTTP proxy
+  on the way must support `CONNECT` (for `wss`) or WebSocket upgrades (for `ws`).
 
 Simple mode no longer reports dead target connections as empty successful exchanges. Deploy the
 server update first: older clients already terminate on failed exchanges, and successful payload
@@ -259,10 +284,21 @@ headroom for opens and cleanup. Uploads still wait for the same HTTP round trip 
 short target-read timeout; remote data arriving during idle backoff still waits for a poll.
 Duplex remains the preferred/default transport and its waiting behavior is unchanged.
 
-The client uses duplex only if the server advertises it when a connection is opened; with an older
-server it falls back to `simple` automatically (logged once at INFO level). To roll back to the
+The server lists its transports in the `X-SOHT2-Transports` header of the open response (e.g.
+`simple, duplex, stream`), and the client uses duplex or stream only if it is listed there; a
+response without that header means a simple-only server, so the client falls back to `simple`
+automatically (logged once at INFO level). **Breaking change:** the former single-value
+`X-SOHT2-Transport` header is no longer sent or read, so clients released before the stream
+transport fall back to `simple` against a new server, and new clients do the same against an older
+server. Upgrade the server and its clients together to keep duplex. To roll back to the
 original behavior, for example when a proxy cannot hold long requests, set
 `soht2.client.transport: simple`.
+
+With `transport: stream`, the client upgrades only when the server advertises `stream` when the
+connection is opened. If the server does not advertise it, or the upgrade fails or exceeds
+`soht2.client.stream.handshake-timeout`, the same connection continues with duplex (or simple when
+duplex is not advertised either); the first fallback is logged as a warning. See
+[client tips](doc/tips-client.md#stream-transport).
 
 Tips & Tricks
 -------------

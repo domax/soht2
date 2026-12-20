@@ -36,8 +36,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @EnableMethodSecurity
 public class SecurityConfig {
 
-  private static final String CLIENT_HEADER = "X-SOHT2-Client";
-  private static final String CLIENT_VALUE = "soht2-client";
+  static final String CLIENT_HEADER = "X-SOHT2-Client";
+  static final String CLIENT_VALUE = "soht2-client";
 
   @SuppressWarnings("java:S3330")
   @Bean
@@ -57,7 +57,7 @@ public class SecurityConfig {
                 .hasAuthority(ROLE_ADMIN)
                 .requestMatchers("/api/**")
                 .authenticated()
-                // the WebSocket handshake is reachable at the HTTP level;
+                // the WebSocket handshake is reachable at the HTTP level.
                 // WsTicketHandshakeInterceptor enforces the single-use ticket,
                 // so no signals reach an unauthenticated subscriber
                 .requestMatchers("/ws/**")

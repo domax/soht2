@@ -74,7 +74,7 @@ class HttpCompressionTest {
     return compression;
   }
 
-  @SuppressWarnings("SameParameterValue")
+  @SuppressWarnings({"SameParameterValue", "DataFlowIssue"})
   private void download(CompressionType type, byte[] expected) {
     val props = clientProperties();
     contextRunner(props)
@@ -84,7 +84,9 @@ class HttpCompressionTest {
                   .restClient(
                       props, RestClient.builder(), context.getBean(ClientHttpRequestFactory.class));
           val download =
-              new Soht2Client(restClient).download(UUID.randomUUID(), 1, compression(type)).get();
+              new Soht2Client(restClient, null, props)
+                  .download(UUID.randomUUID(), 1, compression(type))
+                  .get();
           assertThat(download.status()).isEqualTo(Soht2Client.DownloadStatus.DATA);
           assertThat(download.data()).isEqualTo(expected);
         });

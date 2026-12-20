@@ -128,7 +128,8 @@ class ConnectionControllerTest {
           .andExpect(jsonPath("$.targetHost").value(sohtConnection.targetHost()))
           .andExpect(jsonPath("$.targetPort").value(sohtConnection.targetPort().toString()))
           .andExpect(jsonPath("$.openedAt").value(sohtConnection.openedAt().toString()))
-          .andExpect(header().string("X-SOHT2-Transport", "duplex"));
+          .andExpect(header().string("X-SOHT2-Transports", "simple, duplex, stream"))
+          .andExpect(header().doesNotExist("X-SOHT2-Transport"));
 
       verify(soht2Service).isTargetAllowed(any(Authentication.class), eq("targetHost"), eq(12345));
       verify(soht2Service).open(eq(sohtConnection), any(Authentication.class));

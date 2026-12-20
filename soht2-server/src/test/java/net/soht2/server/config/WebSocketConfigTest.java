@@ -3,10 +3,12 @@ package net.soht2.server.config;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import net.soht2.server.service.Soht2StreamService;
 import net.soht2.server.service.WsTicketService;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.WebSocketHandler;
@@ -23,6 +25,13 @@ class WebSocketConfigTest {
   private final WebSocketHandlerRegistration registration =
       mock(WebSocketHandlerRegistration.class);
   private final Soht2ServerConfig soht2ServerConfig = new Soht2ServerConfig();
+  private final StreamWebSocketHandler streamHandler = mock(StreamWebSocketHandler.class);
+  private final Soht2StreamService soht2StreamService = mock(Soht2StreamService.class);
+
+  private WebSocketConfig webSocketConfig() {
+    return new WebSocketConfig(
+        handler, wsTicketService, soht2ServerConfig, streamHandler, soht2StreamService);
+  }
 
   private void stubRegistration() {
     when(registry.addHandler(any(WebSocketHandler.class), any(String[].class)))
@@ -35,20 +44,19 @@ class WebSocketConfigTest {
     stubRegistration();
     soht2ServerConfig.getCors().setAllowedOrigins(List.of(" http://localhost:5173 ", ""));
 
-    new WebSocketConfig(handler, wsTicketService, soht2ServerConfig)
-        .registerWebSocketHandlers(registry);
+    webSocketConfig().registerWebSocketHandlers(registry);
 
-    verify(registration).setAllowedOrigins("http://localhost:5173");
+    // both the connection signals and the stream endpoints use the configured origins
+    verify(registration, times(2)).setAllowedOrigins("http://localhost:5173");
   }
 
   @Test
   void registerWebSocketHandlers_emptyAllowedOriginsKeepsSameOriginDefault() {
     stubRegistration();
 
-    new WebSocketConfig(handler, wsTicketService, soht2ServerConfig)
-        .registerWebSocketHandlers(registry);
+    webSocketConfig().registerWebSocketHandlers(registry);
 
     // an empty allowed-origins list is passed through; Spring keeps its same-origin-only default
-    verify(registration).setAllowedOrigins();
+    verify(registration, times(2)).setAllowedOrigins();
   }
 }

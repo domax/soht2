@@ -71,7 +71,7 @@ public class ConnectionController {
    * @param authentication the current authentication object containing user details
    * @param request the HTTP request containing client information
    * @return a {@link Soht2Connection} object representing the opened connection; the response
-   *     header {@code X-SOHT2-Transport: duplex} advertises support of the duplex transport
+   *     header {@code X-SOHT2-Transports: simple, duplex, stream} lists every supported transport
    */
   // <editor-fold desc="OpenAPI Annotations">
   @Tag(name = "Connection Requests")
@@ -81,21 +81,22 @@ public class ConnectionController {
           AUTH_REQ
               + " Connection opens only if a target is allowed for the user."
               + " Response header "
-              + HEADER_TRANSPORT
+              + HEADER_TRANSPORTS
               + ": "
-              + TRANSPORT_DUPLEX
-              + " advertises support of the duplex transport (upload and download requests).")
+              + TRANSPORTS_ALL
+              + " lists every supported transport; the stream transport upgrades to a WebSocket"
+              + " at /api/connection/{id}/"
+              + PATH_STREAM
+              + ".")
   @SecurityRequirement(name = "Basic Authentication")
   @ApiResponse(
       responseCode = "200",
-      headers =
-          @Header(
-              name = HEADER_TRANSPORT,
-              description = "Supported transport",
-              schema =
-                  @Schema(
-                      type = "string",
-                      allowableValues = {TRANSPORT_DUPLEX, TRANSPORT_SIMPLE})))
+      headers = {
+        @Header(
+            name = HEADER_TRANSPORTS,
+            description = "All supported transports, comma separated",
+            schema = @Schema(type = "string", example = TRANSPORTS_ALL))
+      })
   @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(hidden = true)))
   @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(hidden = true)))
   @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(hidden = true)))
@@ -109,7 +110,7 @@ public class ConnectionController {
       Authentication authentication,
       HttpServletRequest request) {
     return ResponseEntity.ok()
-        .header(HEADER_TRANSPORT, TRANSPORT_DUPLEX)
+        .header(HEADER_TRANSPORTS, TRANSPORTS_ALL)
         .body(
             soht2Service
                 .open(
