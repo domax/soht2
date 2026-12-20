@@ -56,16 +56,16 @@ exposing them directly to the client.
 
 ![components.png](doc/components.png "Component Diagram for SOHT2 Client-Server Architecture")
 
-SOHT2 supports three transport modes: `duplex`, `simple`, and the opt-in `stream`.
+SOHT2 supports three transport modes: `simple`, `duplex`, and the opt-in `stream`.
+
+The `simple` mode uses a single HTTP request for each round trip, with the client polling for data:
+
+![sequence-simple.png](doc/sequence-simple.png "Sequence Diagram for Client-Server SOHT2 Connection in Simple Mode")
 
 The `duplex` (default) mode uses two independent HTTP lanes for upload and download, allowing for
 simultaneous bidirectional communication:
 
 ![sequence-duplex.png](doc/sequence-duplex.png "Sequence Diagram for Client-Server SOHT2 Connection in Duplex Mode")
-
-The `simple` mode uses a single HTTP request for each round trip, with the client polling for data:
-
-![sequence-simple.png](doc/sequence-simple.png "Sequence Diagram for Client-Server SOHT2 Connection in Simple Mode")
 
 The `stream` mode upgrades the connection to a WebSocket, allowing for bidirectional communication
 over a single socket:
@@ -73,8 +73,13 @@ over a single socket:
 ![sequence-stream.png](doc/sequence-stream.png "Sequence Diagram for Client-Server SOHT2 Connection in Stream Mode")
 
 The `duplex` mode is preferred for interactive traffic, while the `simple` mode is suitable for
-scenarios where long-lived connections are not feasible. The `stream` mode carries both directions
-of a session over a single WebSocket, when every proxy on the way allows WebSocket upgrades.
+scenarios where long-lived connections are not feasible. 
+
+The `stream` mode carries both directions of a session over a single WebSocket, when every proxy on
+the way allows WebSocket upgrades. But it is opt-in and falls back to `duplex` when the server does
+not advertise it or the upgrade fails (see [Transport](#transport) for details).
+However, the `stream` mode is more efficient than `duplex` when it is available, as it reduces the
+number of concurrent HTTP requests and allows for better flow control and keepalive mechanisms.
 
 How to Configure And Run
 ------------------------
