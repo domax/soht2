@@ -35,7 +35,7 @@ import {
 } from '../api/soht2Api';
 import { getDataGridStyle, formatBytes, formatDateTime } from '../api/functions';
 import { ConnectionChangedEvent, dispatchAppErrorEvent } from '../api/appEvents';
-import { useDebounce, useEventListener, useInterval, useTimeout, useWebSocket } from '../hooks';
+import { useDebounce, useEventListener, useInterval, useWebSocket } from '../hooks';
 import HeaderMenuButton from '../controls/HeaderMenuButton';
 import ConnectionCloseDialog from './ConnectionCloseDialog';
 import { useTheme } from '@mui/material/styles';
@@ -54,6 +54,7 @@ type ConnectionSortColumn = ActiveSortColumn;
 export type ConnectionsSorting = TableSorting<ConnectionSortColumn>;
 
 export const DEF_CONN_PG_SZ = 50;
+const LIVE_WINDOW_MS = 750;
 
 export type ConnectionVisibility = { [K in ConnectionVisibilityColumn]?: boolean };
 
@@ -80,7 +81,7 @@ export type ConnectionSettings = {
 /** Normalizes legacy settings (`autoRefresh`) or current settings into a refresh mode. */
 function toRefreshMode(settings?: Partial<ConnectionSettings> | null): RefreshMode {
   const mode = settings?.refreshMode;
-  return mode ? mode : 'manual';
+  return mode || 'manual';
 }
 
 function toConnectionFilters(m?: GridFilterModel): ConnectionFilter[] {
@@ -151,15 +152,19 @@ export default function ConnectionsTable({
   const skipKeyRef = useRef<string | null>(null);
   const mountedRef = useRef(false);
   const loadingRef = useRef(false);
+  const loadSettledRef = useRef<(() => void) | null>(null);
+  const livePendingRef = useRef(false);
 
   const load = useCallback((q: ActiveRequestParams, followUp: boolean = false) => {
     const key = JSON.stringify(q);
     const inFlight = inFlightRef.current;
     if (inFlight?.key === key) {
-      // Identical request already pending: reuse it, but refetch afterwards for change events.
+      // Identical request already pending: reuse it, but refetch afterward for change events.
       if (followUp) inFlight.followUp = true;
       return;
     }
+    // A fetch started now observes every signal received so far, satisfying pending live work.
+    livePendingRef.current = false;
     const generation = ++generationRef.current;
     const entry = { key, followUp: false };
     inFlightRef.current = entry;
@@ -196,6 +201,7 @@ export default function ConnectionsTable({
         setLoading(false);
         loadingRef.current = false;
         if (entry.followUp) load(queryRef.current);
+        loadSettledRef.current?.();
       });
   }, []);
 
@@ -232,20 +238,62 @@ export default function ConnectionsTable({
     return cancelRefresh;
   }, [refreshMode, setRefresh, cancelRefresh, bypassCounter]);
 
-  // Live refresh: gated by the pause conditions, coalesced by a short debounce, driven by the
-  // WebSocket signal stream. Pausing never closes the socket.
-  const liveRefresh = useCallback(() => {
-    if (refreshMode !== 'live') return;
-    if (bypassCounter > 0) return;
-    if (filtersDirty) return;
-    if (loadingRef.current) return;
-    load(queryRef.current, true);
-  }, [bypassCounter, filtersDirty, load, refreshMode]);
+  // Live refresh: a non-resetting window coalesces WebSocket signals into one pending
+  // invalidation, so a sustained signal stream cannot starve reloads. Pending work survives
+  // pauses (menus, dirty filters) and in-flight requests, and resumes when they clear, keeping
+  // signal-driven request starts at least LIVE_WINDOW_MS apart. Pausing never closes the socket.
+  const liveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liveLastStartRef = useRef(Number.NEGATIVE_INFINITY);
+  const liveEnabledRef = useRef(false);
 
-  const [scheduleLiveRefresh, cancelLiveRefresh] = useTimeout(750, liveRefresh);
+  const startLiveRefresh = useCallback(() => {
+    liveTimerRef.current = null;
+    if (!livePendingRef.current || !liveEnabledRef.current || loadingRef.current) return;
+    livePendingRef.current = false;
+    liveLastStartRef.current = performance.now();
+    load(queryRef.current);
+  }, [load]);
+
+  const scheduleLiveRefresh = useCallback(
+    (delay: number) => {
+      if (liveTimerRef.current !== null) return;
+      liveTimerRef.current = setTimeout(startLiveRefresh, Math.max(delay, 0));
+    },
+    [startLiveRefresh]
+  );
+
+  const cancelLiveRefresh = useCallback(() => {
+    if (liveTimerRef.current !== null) clearTimeout(liveTimerRef.current);
+    liveTimerRef.current = null;
+    livePendingRef.current = false;
+  }, []);
+
+  // Resumes retained work once nothing gates it, honoring the spacing from the last start.
+  const resumeLiveRefresh = useCallback(() => {
+    if (!livePendingRef.current || !liveEnabledRef.current || loadingRef.current) return;
+    scheduleLiveRefresh(liveLastStartRef.current + LIVE_WINDOW_MS - performance.now());
+  }, [scheduleLiveRefresh]);
+
+  useEffect(() => {
+    loadSettledRef.current = resumeLiveRefresh;
+    return () => {
+      loadSettledRef.current = null;
+    };
+  }, [resumeLiveRefresh]);
+
+  useEffect(() => {
+    liveEnabledRef.current = refreshMode === 'live' && bypassCounter === 0 && !filtersDirty;
+    if (refreshMode === 'live') resumeLiveRefresh();
+    else cancelLiveRefresh();
+  }, [bypassCounter, cancelLiveRefresh, filtersDirty, refreshMode, resumeLiveRefresh]);
+
   useEffect(() => cancelLiveRefresh, [cancelLiveRefresh]);
 
-  const handleWsSignal = useCallback(() => scheduleLiveRefresh(), [scheduleLiveRefresh]);
+  const handleWsSignal = useCallback(() => {
+    if (refreshMode !== 'live') return;
+    livePendingRef.current = true;
+    scheduleLiveRefresh(LIVE_WINDOW_MS);
+  }, [refreshMode, scheduleLiveRefresh]);
 
   const { state: wsState } = useWebSocket(true, handleWsSignal);
 

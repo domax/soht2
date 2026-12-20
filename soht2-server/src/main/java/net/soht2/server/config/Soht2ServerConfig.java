@@ -78,6 +78,12 @@ public class Soht2ServerConfig implements InitializingBean {
    */
   private Duration wsTicketTtl = Duration.ofSeconds(30);
 
+  /**
+   * The minimum interval between live transfer change signals of one connection. Signals are sent
+   * only when a displayed byte total changes; opening and closing signals are not delayed.
+   */
+  private Duration liveTransferUpdateInterval = Duration.ofSeconds(1);
+
   /** Properties for managing abandoned connections. */
   private AbandonedConnectionsProperties abandonedConnections =
       new AbandonedConnectionsProperties();
@@ -113,6 +119,10 @@ public class Soht2ServerConfig implements InitializingBean {
     Assert.isTrue(
         wsTicketTtl != null && wsTicketTtl.isPositive(),
         "soht2.server.ws-ticket-ttl must be positive");
+    Assert.isTrue(
+        liveTransferUpdateInterval != null
+            && liveTransferUpdateInterval.compareTo(Duration.ofMillis(1)) >= 0,
+        "soht2.server.live-transfer-update-interval must be at least 1 millisecond");
     Assert.isTrue(
         history.getQueueCapacity() > 0, "soht2.server.history.queue-capacity must be positive");
     Assert.isTrue(

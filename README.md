@@ -95,6 +95,7 @@ Both the client and server components can be run using Java, so on both sides yo
       max-request-size: 4MB                        # Max request body (received and decompressed)
       user-cache-ttl: PT10M                        # TTL for user and verified-credential cache
       ws-ticket-ttl: PT30S                         # TTL for WebSocket connection-change tickets
+      live-transfer-update-interval: PT1S          # Min spacing of per-connection transfer signals
       database-path: ./soht2                       # Path to the database file
       admin-username: "${SOHT2_USR}"               # Username for the admin user
       default-admin-password: "${SOHT2_PWD}"       # Default password for the admin user
@@ -125,6 +126,12 @@ Both the client and server components can be run using Java, so on both sides yo
    after `soht2.server.ws-ticket-ttl` (default `PT30S`). Reverse proxies in front of the server must
    allow WebSocket upgrades. Handshakes from a different origin than the server (e.g. the UI in dev
    mode) require the origin in `soht2.server.cors.allowed-origins`.
+
+   Besides opening and closing, a connection also signals a change while it transfers data, when
+   its displayed `bytesRead` or `bytesWritten` total (as formatted by the UI) changes.
+   `soht2.server.live-transfer-update-interval` (default `PT1S`, at least 1 millisecond) is the
+   minimum spacing between transfer signals of one connection. It is not an exact delivery
+   deadline and does not delay opening or closing signals.
 
    The opt-in `stream` transport (see [Transport](#transport)) upgrades each connection to a
    WebSocket at `/api/connection/{id}/stream`, authenticated with the tunnel user's credentials.

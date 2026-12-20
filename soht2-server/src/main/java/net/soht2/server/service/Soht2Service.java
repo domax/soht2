@@ -95,7 +95,10 @@ public class Soht2Service {
               + e.getMessage());
     }
     connections.put(soht2.id(), connection);
-    connectionChangeNotifier.notifyConnectionsChanged(ownerUsername(soht2));
+    connectionChangeNotifier.notifyConnectionsChanged(getOwnerUsername(soht2));
+    connection
+        .transferNotification()
+        .initialize(connection.bytesRead(), connection.bytesWritten(), System.nanoTime());
     return updateConnectionWithUser(connection, authentication);
   }
 
@@ -622,6 +625,15 @@ public class Soht2Service {
     return connection;
   }
 
+  /**
+   * Returns a read-only view of the active connections, used by the transfer change sampler.
+   *
+   * @return the active connections
+   */
+  Collection<ServerConnection> activeConnections() {
+    return Collections.unmodifiableCollection(connections.values());
+  }
+
   private void postCloseAction(ServerConnection connection) {
     val soht2 =
         connection
@@ -629,7 +641,7 @@ public class Soht2Service {
             .withClosedAt(LocalDateTime.now(ZoneId.systemDefault()))
             .withBytesExchanged(connection.bytesRead(), connection.bytesWritten());
     connections.remove(soht2.id());
-    connectionChangeNotifier.notifyConnectionsChanged(ownerUsername(soht2));
+    connectionChangeNotifier.notifyConnectionsChanged(getOwnerUsername(soht2));
     if (soht2ServerConfig.getHistory().isEnable()) soht2HistoryWriter.enqueue(soht2);
   }
 
@@ -639,7 +651,7 @@ public class Soht2Service {
    * @param soht2 the connection details
    * @return the owner username, possibly {@code null}
    */
-  private static @Nullable String ownerUsername(Soht2Connection soht2) {
+  static @Nullable String getOwnerUsername(Soht2Connection soht2) {
     return ofNullable(soht2.user()).map(Soht2User::username).orElse(null);
   }
 

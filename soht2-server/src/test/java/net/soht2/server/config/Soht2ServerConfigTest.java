@@ -151,4 +151,46 @@ class Soht2ServerConfigTest {
         .isThrownBy(config::afterPropertiesSet)
         .withMessageContaining("soht2.server.history.drain-timeout");
   }
+
+  @Test
+  void liveTransferUpdateInterval_default() {
+    assertThat(new Soht2ServerConfig().getLiveTransferUpdateInterval())
+        .isEqualTo(Duration.ofSeconds(1));
+  }
+
+  @Test
+  void liveTransferUpdateInterval_binding() {
+    val source =
+        new MapConfigurationPropertySource(
+            Map.of("soht2.server.live-transfer-update-interval", "PT2S"));
+    val config = new Binder(source).bind("soht2.server", Soht2ServerConfig.class).get();
+    assertThat(config.getLiveTransferUpdateInterval()).isEqualTo(Duration.ofSeconds(2));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"PT0.001S", "PT0.0015S"})
+  void afterPropertiesSet_valid_liveTransferUpdateInterval(String value) {
+    val config = validConfig();
+    config.setLiveTransferUpdateInterval(Duration.parse(value));
+    assertThatNoException().isThrownBy(config::afterPropertiesSet);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"PT0S", "-PT1S", "PT0.0005S"})
+  void afterPropertiesSet_invalid_liveTransferUpdateInterval(String value) {
+    val config = validConfig();
+    config.setLiveTransferUpdateInterval(Duration.parse(value));
+    assertThatIllegalArgumentException()
+        .isThrownBy(config::afterPropertiesSet)
+        .withMessageContaining("soht2.server.live-transfer-update-interval");
+  }
+
+  @Test
+  void afterPropertiesSet_null_liveTransferUpdateInterval() {
+    val config = validConfig();
+    config.setLiveTransferUpdateInterval(null);
+    assertThatIllegalArgumentException()
+        .isThrownBy(config::afterPropertiesSet)
+        .withMessageContaining("soht2.server.live-transfer-update-interval");
+  }
 }

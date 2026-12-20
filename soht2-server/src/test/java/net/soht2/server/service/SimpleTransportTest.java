@@ -24,6 +24,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import lombok.val;
+import net.soht2.common.compress.Compressor;
 import net.soht2.common.dto.Soht2Connection;
 import net.soht2.common.dto.Soht2User;
 import net.soht2.server.config.Soht2ServerConfig;
@@ -33,6 +34,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.util.unit.DataSize;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
+import tools.jackson.databind.ObjectMapper;
 
 class SimpleTransportTest {
 
@@ -130,6 +134,71 @@ class SimpleTransportTest {
     }
   }
 
+  @Test
+  void transferSignalWithBlockedSubscriber() throws Exception {
+    val config = new Soht2ServerConfig();
+    config.setReadBufferSize(DataSize.ofKilobytes(8));
+    config.setSocketReadTimeout(Duration.ofMillis(10));
+    // sampling is driven explicitly; no scheduled passes are started
+    config.setLiveTransferUpdateInterval(Duration.ofHours(1));
+    val users = mock(Soht2UserService.class);
+    when(users.getCachedUserEntity(anyString()))
+        .thenReturn(Optional.of(UserEntity.builder().name("test").role("ADMIN").build()));
+    val notifier = spy(new ConnectionChangeNotifier(new ObjectMapper()));
+    val release = new CountDownLatch(1);
+    val blocked = mock(WebSocketSession.class);
+    when(blocked.isOpen()).thenReturn(true);
+    doAnswer(
+            inv -> {
+              release.await();
+              return null;
+            })
+        .when(blocked)
+        .sendMessage(any(TextMessage.class));
+    notifier.register(blocked, new WsTicketService.Principal("admin", true));
+    val service = new Soht2Service(config, users, mock(Soht2HistoryWriter.class), notifier);
+    val sampler = new TransferChangeSampler(service, notifier, config);
+    val upload = payload(1, 20_000);
+    val download = payload(2, 12_000);
+    try (val listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      val start = System.nanoTime();
+      try (val sc =
+              service.open(
+                  Soht2Connection.builder()
+                      .user(Soht2User.builder().username("test").build())
+                      .clientHost("localhost")
+                      .targetHost("127.0.0.1")
+                      .targetPort(listener.getLocalPort())
+                      .build(),
+                  new TestingAuthenticationToken("test", "test", "ADMIN"));
+          val target = listener.accept()) {
+        val id = sc.soht2().id();
+        val compressed = Compressor.compressorCache.apply("gzip").compress(upload);
+        assertThat(service.exchange(id, compressed, "gzip").isSuccess()).isTrue();
+        assertThat(target.getInputStream().readNBytes(upload.length)).isEqualTo(upload);
+        target.getOutputStream().write(download);
+        target.getOutputStream().flush();
+        val received = new ByteArrayOutputStream();
+        while (received.size() < download.length)
+          received.writeBytes(service.exchange(id, null, null).get());
+        assertThat(received.toByteArray()).isEqualTo(download);
+        assertThat(sc.bytesWritten()).isEqualTo(upload.length);
+        assertThat(sc.bytesRead()).isEqualTo(download.length);
+
+        val later = System.nanoTime() + Duration.ofHours(2).toNanos();
+        assertThat(sampler.sample(sc, later)).isTrue();
+        verify(notifier, times(2)).notifyConnectionsChanged("test");
+        sc.close();
+        verify(notifier, times(3)).notifyConnectionsChanged("test");
+        assertThat(sampler.sample(sc, later + Duration.ofHours(2).toNanos())).isFalse();
+      }
+      assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+    } finally {
+      release.countDown();
+      notifier.destroy();
+    }
+  }
+
   @SuppressWarnings("SameParameterValue")
   private static byte[] payload(int seed, int size) {
     val bytes = new byte[size];
@@ -146,6 +215,7 @@ class SimpleTransportTest {
     final CountDownLatch release = new CountDownLatch(1);
     final Future<?> accepting;
 
+    @SuppressWarnings("java:S1130")
     Targets(byte[][] uploads, byte[][] downloads) throws IOException {
       accepting =
           threads.submit(() -> {

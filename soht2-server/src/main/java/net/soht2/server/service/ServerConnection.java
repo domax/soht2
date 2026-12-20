@@ -114,6 +114,10 @@ public class ServerConnection implements Closeable {
   @Getter(AccessLevel.NONE)
   AtomicLong bytesWritten = new AtomicLong(0);
 
+  /** The baseline of live transfer change signals; never touched by transports. */
+  @Getter(AccessLevel.PACKAGE)
+  TransferNotificationState transferNotification = new TransferNotificationState();
+
   @Builder
   private ServerConnection(
       Soht2Connection soht2,

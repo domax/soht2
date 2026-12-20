@@ -6,6 +6,10 @@ import static net.soht2.common.dto.Soht2Protocol.MSG_DATA;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -24,6 +28,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPOutputStream;
@@ -45,10 +50,15 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.util.unit.DataSize;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
 
 /** End-to-end coverage of the stream transport endpoint over a real WebSocket. */
 @SuppressWarnings("java:S2925")
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// sampling is driven explicitly by the tests; the long interval keeps background passes quiet
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = "soht2.server.live-transfer-update-interval=PT1H")
 @ActiveProfiles("test")
 class StreamTransportTest {
 
@@ -60,6 +70,8 @@ class StreamTransportTest {
   @Autowired Soht2Service soht2Service;
   @Autowired Soht2ServerConfig soht2ServerConfig;
   @Autowired WebApplicationContext webApplicationContext;
+  @Autowired ConnectionChangeNotifier connectionChangeNotifier;
+  @Autowired TransferChangeSampler transferChangeSampler;
 
   ServerSocket listener;
   final List<AutoCloseable> resources = new ArrayList<>();
@@ -428,6 +440,50 @@ class StreamTransportTest {
     }
     writer.get(5, TimeUnit.SECONDS);
     assertThat(client.received()).isEqualTo(bytes);
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  void transferSignalWithBlockedSubscriber() throws Exception {
+    val release = new CountDownLatch(1);
+    val blocked = mock(WebSocketSession.class);
+    when(blocked.isOpen()).thenReturn(true);
+    doAnswer(
+            inv -> {
+              release.await();
+              return null;
+            })
+        .when(blocked)
+        .sendMessage(any(TextMessage.class));
+    connectionChangeNotifier.register(blocked, new WsTicketService.Principal("admin", true));
+    try {
+      val start = System.nanoTime();
+      val opened = open("admin");
+      val client = connect(opened.id(), "gzip");
+      val original = "compress me ".repeat(500).getBytes(StandardCharsets.US_ASCII);
+      val compressed = Compressor.compressorCache.apply("gzip").compress(original);
+      client.send(StreamMessage.encodeData(true, compressed, 0, compressed.length));
+      assertThat(readExactly(opened.target(), original.length)).isEqualTo(original);
+      await().atMost(WAIT).until(() -> opened.sc().bytesWritten() == original.length);
+
+      client.grant(1024 * 1024);
+      val bytes = "reply".repeat(300).getBytes(StandardCharsets.US_ASCII);
+      opened.target().getOutputStream().write(bytes);
+      await().atMost(WAIT).until(() -> client.received().length == bytes.length);
+      assertThat(opened.sc().bytesRead()).isEqualTo(bytes.length);
+
+      val later = System.nanoTime() + Duration.ofHours(2).toNanos();
+      assertThat(transferChangeSampler.sample(opened.sc(), later)).isTrue();
+
+      client.ws.sendClose(WebSocket.NORMAL_CLOSURE, "").get(5, TimeUnit.SECONDS);
+      await().atMost(WAIT).until(() -> !isActive(opened.id()));
+      assertThat(transferChangeSampler.sample(opened.sc(), later + Duration.ofHours(2).toNanos()))
+          .isFalse();
+      assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(WAIT);
+    } finally {
+      connectionChangeNotifier.unregister(blocked);
+      release.countDown();
+    }
   }
 
   @Test

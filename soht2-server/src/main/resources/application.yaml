@@ -73,6 +73,7 @@ soht2.server:
   max-request-size: 4MB
   user-cache-ttl: PT10M
   ws-ticket-ttl: PT30S
+  live-transfer-update-interval: PT1S
   database-path: ./soht2
   admin-username: admin
   open-api-server-url: http://localhost:8080

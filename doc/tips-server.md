@@ -326,8 +326,8 @@ and then upgrades at `/api/connection/{id}/stream`.
 WebSocket Connection Signals
 ----------------------------
 
-The UI pushes connection change signals over WebSocket so open/close events refresh the
-connections table without polling. The client requests a single-use ticket from
+The UI receives connection change signals over WebSocket so open, close, and data transfer
+events refresh the connections table without polling. The client requests a single-use ticket from
 `POST /api/ws-ticket` and opens the WebSocket at `/ws/connections?ticket=...`.
 
 * Tickets are single-use and expire after `soht2.server.ws-ticket-ttl` (default `PT30S`). Expired
@@ -338,8 +338,29 @@ connections table without polling. The client requests a single-use ticket from
   in `soht2.server.cors.allowed-origins`; same-origin handshakes are always allowed.
 * Reverse proxies in front of the server must allow WebSocket upgrades; keep proxy timeouts and
   upgrade headers enabled (e.g. Nginx `proxy_read_timeout` and `proxy_set_header Upgrade ...`).
-* The client coalesces bursts of signals into a single refresh and pauses refreshes while the user
-  interacts with filters or menus, without dropping the socket.
+* Signals carry no connection data (`{"type":"connections-changed"}`); the UI reloads the table
+  instead. Administrators receive signals for every connection, other users only for their own.
+* Besides opening and closing, an active connection signals a transfer change when its displayed
+  `bytesRead` or `bytesWritten` total changes, compared after formatting both values the way the
+  UI does (e.g. `1.13 KiB`). Byte changes that do not alter the displayed values send nothing.
+* Transfer signals of one connection are spaced at least
+  `soht2.server.live-transfer-update-interval` apart (default `PT1S`, at least 1 millisecond):
+  ```yaml
+  soht2.server.live-transfer-update-interval: PT5S
+  ```
+  The server samples active connections periodically at that interval, so a change can be reported
+  up to about one more interval later. A change made during the cooldown is still reported after it
+  ends, even if the traffic has stopped. Opening and closing signals never wait for this interval.
+* Signaling is isolated from tunnel traffic: tunnel threads only queue a signal, while formatting,
+  comparison, and WebSocket sends run on dedicated background threads. Signals are informational:
+  they are coalesced per subscriber, may be delayed or dropped, and a slow or stuck browser is
+  disconnected without affecting tunnels.
+* The client coalesces signals into at most one table reload per 750ms window. The window is not
+  reset by further signals, so a sustained signal stream still refreshes the table periodically.
+  While the user interacts with filters or menus, or a reload is still in flight, refreshes are
+  deferred rather than dropped: one pending refresh runs once that ends, without waiting for
+  another signal and without dropping the socket. Any reload that starts after a signal (for
+  example, one triggered by applying a filter) also satisfies it.
 
 Actuator Endpoints
 ------------------

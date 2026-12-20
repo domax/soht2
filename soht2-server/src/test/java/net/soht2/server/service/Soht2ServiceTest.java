@@ -8,11 +8,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -32,6 +36,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import lombok.val;
 import net.soht2.common.compress.Compressor;
@@ -56,12 +61,16 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.unit.DataSize;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
 
 @SuppressWarnings("java:S2925")
-@SpringBootTest
+// sampling is driven explicitly by the tests; the long interval keeps background passes quiet
+@SpringBootTest(properties = "soht2.server.live-transfer-update-interval=PT1H")
 @ActiveProfiles("test")
 @WithMockUser(username = "system", password = "test", authorities = UserEntity.ROLE_ADMIN)
 class Soht2ServiceTest {
@@ -74,7 +83,8 @@ class Soht2ServiceTest {
 
   @MockitoBean Soht2UserService soht2UserService;
 
-  @MockitoBean ConnectionChangeNotifier connectionChangeNotifier;
+  @MockitoSpyBean ConnectionChangeNotifier connectionChangeNotifier;
+  @Autowired TransferChangeSampler transferChangeSampler;
 
   int socketTimeout;
   int bufferSize;
@@ -771,6 +781,62 @@ class Soht2ServiceTest {
       sc.close();
       // open and close each notify once: the connection lifecycle is wired end to end
       verify(connectionChangeNotifier, times(2)).notifyConnectionsChanged("system");
+    }
+  }
+
+  @Test
+  void testClose_unreportedTransferDoesNotDelayClose() {
+    try (val ignored = echoServer();
+        val sc = openConnection()) {
+      val data = createBinData(bufferSize + 100);
+      assertThat(soht2Service.upload(sc.soht2().id(), 1, data, null).isSuccess()).isTrue();
+      assertThat(downloadFully(sc.soht2().id(), 1, data.length)).isEqualTo(data);
+      // the visible change is still cooling down when the connection closes
+      assertThat(transferChangeSampler.sample(sc, System.nanoTime())).isFalse();
+
+      sc.close();
+      verify(connectionChangeNotifier, times(2)).notifyConnectionsChanged("system");
+
+      clearInvocations(connectionChangeNotifier);
+      val later = System.nanoTime() + Duration.ofHours(2).toNanos();
+      transferChangeSampler.sample(later);
+      assertThat(transferChangeSampler.sample(sc, later)).isFalse();
+      verify(connectionChangeNotifier, never()).notifyConnectionsChanged(any());
+    }
+  }
+
+  @Test
+  void testDuplex_transferSignalWithBlockedSubscriber() throws Exception {
+    val release = new CountDownLatch(1);
+    val blocked = mock(WebSocketSession.class);
+    when(blocked.isOpen()).thenReturn(true);
+    doAnswer(
+            inv -> {
+              release.await();
+              return null;
+            })
+        .when(blocked)
+        .sendMessage(any(TextMessage.class));
+    connectionChangeNotifier.register(blocked, new WsTicketService.Principal("admin", true));
+    try (val ignored = echoServer()) {
+      val start = System.nanoTime();
+      try (val sc = openConnection()) {
+        val id = sc.soht2().id();
+        val data = createBinData(bufferSize * 2 + 100);
+        val compressed = Compressor.compressorCache.apply("gzip").compress(data);
+        assertThat(soht2Service.upload(id, 1, compressed, "gzip").isSuccess()).isTrue();
+        assertThat(downloadFully(id, 1, data.length)).isEqualTo(data);
+        assertThat(sc.bytesWritten()).isEqualTo(data.length);
+
+        val later = System.nanoTime() + Duration.ofHours(2).toNanos();
+        assertThat(transferChangeSampler.sample(sc, later)).isTrue();
+        verify(connectionChangeNotifier, times(2)).notifyConnectionsChanged("system");
+      }
+      verify(connectionChangeNotifier, times(3)).notifyConnectionsChanged("system");
+      assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+    } finally {
+      connectionChangeNotifier.unregister(blocked);
+      release.countDown();
     }
   }
 
