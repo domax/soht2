@@ -19,13 +19,13 @@ alt #AliceBlue exchange
     loop #WhiteSmoke while connection is open and no errors
 
       "SOHT2 Client" -> "Client Socket" ++: read buffer
-      note right of "Client Socket": blocks until data arrives
+      note right: blocks until data arrives
       "SOHT2 Client" <-- "Client Socket" --: return data_in
 
       "SOHT2 Client" -> "SOHT2 Server" ++: upload data_in (seq N)
 
       "SOHT2 Server" -> "Target Socket" ++: write data_in
-      note left of "Target Socket": skipped if seq N is a retry
+      note left: skipped if seq N is a retry
       "SOHT2 Server" <-- "Target Socket" --: done
 
       "SOHT2 Client" <-- "SOHT2 Server" --: done
@@ -45,7 +45,7 @@ alt #AliceBlue exchange
       "SOHT2 Client" <-- "SOHT2 Server" --: return data_out
 
       "SOHT2 Client" -> "Client Socket" ++: write data_out
-      note right of "Client Socket": optional - if data_out isn't empty
+      note right: optional - if data_out isn't empty
       "SOHT2 Client" <-- "Client Socket" --: done
 
     end loop

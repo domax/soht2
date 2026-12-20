@@ -25,7 +25,7 @@ alt #AliceBlue exchange
     loop #WhiteSmoke while connection is open and no errors
 
       "SOHT2 Client" -> "Client Socket" ++: read buffer
-      note right of "Client Socket": blocks until data arrives
+      note right: blocks until data arrives
       "SOHT2 Client" <-- "Client Socket" --: return data_in
 
       "SOHT2 Client" ->> "SOHT2 Server": DATA (data_in)
@@ -40,7 +40,7 @@ alt #AliceBlue exchange
     loop #WhiteSmoke while connection is open and no errors
 
       "SOHT2 Server" -> "Target Socket" ++: read buffer
-      note left of "Target Socket": blocks until data arrives;\nreads no more than granted credits
+      note left: blocks until data arrives;\nreads no more than granted credits
       "SOHT2 Server" <-- "Target Socket" --: return data_out
 
       "SOHT2 Client" <<- "SOHT2 Server": DATA (data_out)

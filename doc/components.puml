@@ -4,7 +4,7 @@ title Component Diagram for SOHT2 Client-Server Architecture
 
 '------------------------------------------------------------------------------
 ' Client Host
-node "Client Host" {
+node "Client Host" #Application {
   interface "Port A" as CPA
   interface "Port B" as CPB
 
@@ -38,7 +38,7 @@ CPB )- CB
 
 '------------------------------------------------------------------------------
 ' Server Host
-node "Server Host" {
+node "Server Host" #Technology {
   interface "HTTP(S)" as HTTPS
 
   interface "Service\nPort A" as SPA

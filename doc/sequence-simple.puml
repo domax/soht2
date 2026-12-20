@@ -17,23 +17,23 @@ alt #AliceBlue exchange
   loop #WhiteSmoke while connection is open and no errors
 
     "SOHT2 Client" -> "Client Socket" ++: read buffer
-    note right of "Client Socket": reads to buffer with timeout
+    note right: reads to buffer with timeout
     "SOHT2 Client" <-- "Client Socket" --: return data_in
 
     "SOHT2 Client" -> "SOHT2 Server" ++: exchange data_in
 
     "SOHT2 Server" -> "Target Socket" ++: write data_in
-    note left of "Target Socket": optional - if data_in isn't empty
+    note left: optional - if data_in isn't empty
     "SOHT2 Server" <-- "Target Socket" --: done
 
     "SOHT2 Server" -> "Target Socket" ++: read buffer
-    note left of "Target Socket": reads to buffer with timeout
+    note left: reads to buffer with timeout
     "SOHT2 Server" <-- "Target Socket" --: return data_out
 
     "SOHT2 Client" <-- "SOHT2 Server" --: return data_out
 
     "SOHT2 Client" -> "Client Socket" ++: write data_out
-    note right of "Client Socket": optional - if data_out isn't empty
+    note right: optional - if data_out isn't empty
     "SOHT2 Client" <-- "Client Socket" --: done
 
     "SOHT2 Client" -> "SOHT2 Client": delay
