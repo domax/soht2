@@ -24,6 +24,7 @@ public interface HistoryEntityRepository extends JpaRepository<HistoryEntity, Lo
         AND (:clientHost IS NULL OR LOWER(h.client_host) LIKE LOWER(:clientHost) ESCAPE '\\')
         AND (:targetHost IS NULL OR LOWER(h.target_host) LIKE LOWER(:targetHost) ESCAPE '\\')
         AND (:#{#targetPorts.isEmpty()} = true OR h.target_port IN :targetPorts)
+        AND (:#{#transports.isEmpty()} = true OR h.transport IN :transports)
         AND (:openedAfter IS NULL OR h.opened_at >= :openedAfter)
         AND (:openedBefore IS NULL OR h.opened_at <= :openedBefore)
         AND (:closedAfter IS NULL OR h.closed_at >= :closedAfter)
@@ -37,6 +38,7 @@ public interface HistoryEntityRepository extends JpaRepository<HistoryEntity, Lo
       @Param("clientHost") @Nullable String clientHost,
       @Param("targetHost") @Nullable String targetHost,
       @Param("targetPorts") Collection<Integer> targetPorts,
+      @Param("transports") Collection<String> transports,
       @Param("openedAfter") @Nullable LocalDateTime openedAfter,
       @Param("openedBefore") @Nullable LocalDateTime openedBefore,
       @Param("closedAfter") @Nullable LocalDateTime closedAfter,
@@ -50,6 +52,7 @@ public interface HistoryEntityRepository extends JpaRepository<HistoryEntity, Lo
       @Param("clientHost") @Nullable String clientHost,
       @Param("targetHost") @Nullable String targetHost,
       @Param("targetPorts") Collection<Integer> targetPorts,
+      @Param("transports") Collection<String> transports,
       @Param("openedAfter") @Nullable LocalDateTime openedAfter,
       @Param("openedBefore") @Nullable LocalDateTime openedBefore,
       @Param("closedAfter") @Nullable LocalDateTime closedAfter,

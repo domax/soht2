@@ -9,6 +9,8 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayOutputStream;
@@ -36,6 +38,7 @@ import lombok.SneakyThrows;
 import lombok.val;
 import net.soht2.common.compress.Compressor;
 import net.soht2.common.dto.Soht2Connection;
+import net.soht2.common.dto.Soht2Protocol.TransportType;
 import net.soht2.common.dto.Soht2User;
 import net.soht2.common.dto.StreamMessage;
 import net.soht2.server.config.Soht2ServerConfig;
@@ -308,6 +311,27 @@ class StreamTransportTest {
     assertThat(response.statusCode()).isNotEqualTo(101);
     assertThat(opened.sc().binding()).isEqualTo(ServerConnection.Binding.NONE);
     assertThat(soht2Service.upload(opened.id(), 1, new byte[] {1}, null).isSuccess()).isTrue();
+    assertThat(opened.sc().transport()).isEqualTo(TransportType.DUPLEX);
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  void transport_idleStreamIsRecordedAndSignaled() throws Exception {
+    val opened = open("admin");
+    assertThat(opened.sc().transport()).isNull();
+    val subscriber = mock(WebSocketSession.class);
+    when(subscriber.isOpen()).thenReturn(true);
+    connectionChangeNotifier.register(subscriber, new WsTicketService.Principal("admin", true));
+    try {
+      connect(opened.id());
+      await().atMost(WAIT).until(() -> opened.sc().transport() == TransportType.STREAM);
+      verify(subscriber, timeout(WAIT.toMillis()).atLeastOnce())
+          .sendMessage(any(TextMessage.class));
+      assertThat(opened.sc().transportName()).isEqualTo("stream");
+      assertThat(opened.sc().bytesRead() + opened.sc().bytesWritten()).isZero();
+    } finally {
+      connectionChangeNotifier.unregister(subscriber);
+    }
   }
 
   // --- 4.2 inbound ---

@@ -26,7 +26,16 @@ public final class Soht2Protocol {
      * {@link #DUPLEX} (or {@link #SIMPLE}) on the same connection when the server does not
      * advertise stream support or the upgrade fails.
      */
-    STREAM
+    STREAM;
+
+    /** Returns the lowercase wire name of this transport, e.g. {@value #TRANSPORT_DUPLEX}. */
+    public String wireName() {
+      return switch (this) {
+        case DUPLEX -> TRANSPORT_DUPLEX;
+        case SIMPLE -> TRANSPORT_SIMPLE;
+        case STREAM -> TRANSPORT_STREAM;
+      };
+    }
   }
 
   /** The {@link #HEADER_TRANSPORTS} entry for a duplex transport. */

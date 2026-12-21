@@ -4,6 +4,7 @@ package net.soht2.server.controller;
 import static net.soht2.common.dto.Soht2Protocol.*;
 import static net.soht2.server.controller.UserController.AUTH_REQ;
 import static net.soht2.server.entity.UserEntity.ROLE_ADMIN;
+import static net.soht2.server.service.ExceptionHelper.badRequest;
 import static org.springframework.http.HttpHeaders.CONTENT_ENCODING;
 import static org.springframework.http.MediaType.*;
 
@@ -26,6 +27,7 @@ import java.util.*;
 import lombok.RequiredArgsConstructor;
 import lombok.val;
 import net.soht2.common.dto.Soht2Connection;
+import net.soht2.common.dto.Soht2Protocol.TransportType;
 import net.soht2.common.dto.Soht2User;
 import net.soht2.server.dto.ActivePage;
 import net.soht2.server.dto.ActiveQuery;
@@ -195,8 +197,8 @@ public class ConnectionController {
             in = ParameterIn.QUERY,
             description =
                 "Single sort criterion as field[:asc|desc]. Fields: id, username, clientHost,"
-                    + " targetHost, targetPort, openedAt, bytesRead, bytesWritten. Ties are broken"
-                    + " by ascending id; missing values sort last.",
+                    + " targetHost, targetPort, openedAt, bytesRead, bytesWritten, transport."
+                    + " Ties are broken by ascending id; missing values sort last.",
             schema = @Schema(type = "string", defaultValue = "openedAt:desc")),
         @Parameter(
             name = ActiveQuery.PARAM_FILTER_FIELD,
@@ -213,13 +215,15 @@ public class ConnectionController {
                       "targetPort",
                       "openedAt",
                       "bytesRead",
-                      "bytesWritten"
+                      "bytesWritten",
+                      "transport"
                     })),
         @Parameter(
             name = ActiveQuery.PARAM_FILTER_OPERATOR,
             in = ParameterIn.QUERY,
             description =
-                "Text fields (id, username, clientHost, targetHost): contains, doesNotContain,"
+                "Text fields (id, username, clientHost, targetHost, transport): contains,"
+                    + " doesNotContain,"
                     + " equals, doesNotEqual, startsWith, endsWith, isEmpty, isNotEmpty, isAnyOf."
                     + " Numeric fields (targetPort, bytesRead, bytesWritten): =, !=, >, >=, <, <=,"
                     + " isEmpty, isNotEmpty, isAnyOf. openedAt: is, not, after, onOrAfter, before,"
@@ -261,6 +265,9 @@ public class ConnectionController {
    *     the substring if provided.
    * @param targetPorts a set of target ports to filter the history records. Fetches records for
    *     specified target ports if provided.
+   * @param transports a set of transport modes ({@code simple}, {@code duplex}, {@code stream}) to
+   *     filter the history records, case-insensitive. Fetches records for specified modes if
+   *     provided.
    * @param openedAfter a timestamp to filter the records by connections opened after. Fetches
    *     records opened after this timestamp if provided.
    * @param openedBefore a timestamp to filter the records by connections opened before. Fetches
@@ -299,7 +306,7 @@ public class ConnectionController {
   // </editor-fold>
   @GetMapping(path = "/history", produces = APPLICATION_JSON_VALUE)
   public HistoryPage searchHistory(
-      // <editor-fold desc="un, id, ch, th, tp, oa, ob, ca, cb, sort, pg, sz>
+      // <editor-fold desc="un, id, ch, th, tp, tr, oa, ob, ca, cb, sort, pg, sz>
       @Parameter(description = "Get only history of specified substring in username" + AST)
           @RequestParam(name = "un", required = false)
           String username,
@@ -315,6 +322,23 @@ public class ConnectionController {
       @Parameter(description = "Get only history of specified target ports")
           @RequestParam(name = "tp")
           Optional<Set<Integer>> targetPorts,
+      @Parameter(
+              description =
+                  "Get only history of specified transport modes (simple, duplex, stream);"
+                      + " records without a recorded mode never match",
+              explode = Explode.TRUE,
+              array =
+                  @ArraySchema(
+                      schema =
+                          @Schema(
+                              type = "string",
+                              allowableValues = {
+                                TRANSPORT_SIMPLE,
+                                TRANSPORT_DUPLEX,
+                                TRANSPORT_STREAM
+                              })))
+          @RequestParam(name = "tr")
+          Optional<Set<String>> transports,
       @Parameter(description = "Get only connections opened after timestamp " + TS)
           @RequestParam(name = "oa", required = false)
           LocalDateTime openedAfter,
@@ -331,7 +355,7 @@ public class ConnectionController {
               description =
                   "Sorting criteria (supported fields: "
                       + "username, id, clientHost, targetHost, targetPort, "
-                      + "openedAt, closedAt, bytesRead, bytesWritten)",
+                      + "openedAt, closedAt, bytesRead, bytesWritten, transport)",
               example = "openedAt:desc",
               array =
                   @ArraySchema(
@@ -342,7 +366,7 @@ public class ConnectionController {
                               type = "string",
                               pattern =
                                   "^(username|id|clientHost|targetHost|targetPort"
-                                      + "|openedAt|closedAt|bytesRead|bytesWritten)"
+                                      + "|openedAt|closedAt|bytesRead|bytesWritten|transport)"
                                       + ":(asc|desc)$")))
           @RequestParam(name = "sort", required = false, defaultValue = "openedAt:desc")
           List<String> sortBy,
@@ -360,12 +384,25 @@ public class ConnectionController {
         clientHost,
         targetHost,
         targetPorts.orElse(Set.of()),
+        transports.map(ConnectionController::toTransportNames).orElse(Set.of()),
         openedAfter,
         openedBefore,
         closedAfter,
         closedBefore,
         HistoryPaging.fromRequest(pageNumber, pageSize, sortBy),
         authentication);
+  }
+
+  private static Set<String> toTransportNames(Set<String> values) {
+    val names = HashSet.<String>newHashSet(values.size());
+    for (val value : values) {
+      val name = value.trim().toLowerCase(Locale.ROOT);
+      if (Arrays.stream(TransportType.values())
+          .map(TransportType::wireName)
+          .noneMatch(name::equals)) throw badRequest("Unsupported transport: " + value);
+      names.add(name);
+    }
+    return names;
   }
 
   /**

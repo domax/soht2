@@ -1,8 +1,14 @@
 /* SOHT2 © Licensed under MIT 2025. */
 import type { SxProps } from '@mui/system';
 import { type Theme } from '@mui/material/styles';
-import { gridClasses, type GridFilterItem, type GridFilterOperator } from '@mui/x-data-grid';
-import type { ISODateTime } from './soht2Api';
+import {
+  getGridSingleSelectOperators,
+  gridClasses,
+  type GridColDef,
+  type GridFilterItem,
+  type GridFilterOperator,
+} from '@mui/x-data-grid';
+import { type ISODateTime, TRANSPORT_MODES, type TransportMode } from './soht2Api';
 import DateTimeGridFilter from '../controls/DateTimeGridFilter';
 import DateTimeRangeGridFilter from '../controls/DateTimeRangeGridFilter';
 
@@ -142,6 +148,32 @@ function getNumberArrayFilter(i?: GridFilterItem): number[] | undefined {
   return Array.isArray(i.value) ? i.value.map(Number) : [Number(i.value)];
 }
 
+function getTransportFilter(i?: GridFilterItem): TransportMode[] | undefined {
+  const values = (Array.isArray(i?.value) ? i.value : []).filter((v): v is TransportMode =>
+    (TRANSPORT_MODES as readonly unknown[]).includes(v)
+  );
+  return values.length > 0 ? values : undefined;
+}
+
+function getTransportFilterItem(field: string, v?: TransportMode[]): GridFilterItem | undefined {
+  if (!v || v.length === 0) return undefined;
+  return { field, operator: 'isAnyOf', value: v };
+}
+
+/** The connection transport "Mode" column; rows without a recorded mode show a dash. */
+function getTransportColumn(): GridColDef {
+  return {
+    field: 'transport',
+    type: 'singleSelect',
+    headerName: 'Mode',
+    flex: 0.3,
+    minWidth: 90,
+    valueOptions: [...TRANSPORT_MODES],
+    renderCell: ({ value }) => value ?? '\u2014',
+    filterOperators: getGridSingleSelectOperators().filter(op => op.value === 'isAnyOf'),
+  };
+}
+
 function getStringFilterItem(field: string, v?: string): GridFilterItem | undefined {
   if (!v) return undefined;
   if (v.startsWith('*') && v.endsWith('*'))
@@ -182,4 +214,7 @@ export {
   getStringFilterItem,
   getPortFilterItem,
   getDateTimeFilterItem,
+  getTransportColumn,
+  getTransportFilter,
+  getTransportFilterItem,
 };

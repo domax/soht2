@@ -32,6 +32,9 @@ import {
   getPortFilterItem,
   getStringFilter,
   getStringFilterItem,
+  getTransportColumn,
+  getTransportFilter,
+  getTransportFilterItem,
 } from '../api/functions';
 import { dispatchAppErrorEvent } from '../api/appEvents';
 import { useDebounce } from '../hooks';
@@ -55,6 +58,7 @@ function getGridFilterModel(historyFilters?: HistoryFilters): GridFilterModel {
     getStringFilterItem('clientHost', hf.ch) ?? null,
     getStringFilterItem('targetHost', hf.th) ?? null,
     getPortFilterItem('targetPort', hf.tp) ?? null,
+    getTransportFilterItem('transport', hf.tr) ?? null,
     getDateTimeFilterItem('openedAt', hf.oa, hf.ob) ?? null,
     getDateTimeFilterItem('closedAt', hf.ca, hf.cb) ?? null,
   ].filter(v => v !== null);
@@ -71,6 +75,7 @@ function getHistoryFilters(filterModel?: GridFilterModel): HistoryFilters {
     ch: getStringFilter(items.find(f => f.field === 'clientHost')),
     th: getStringFilter(items.find(f => f.field === 'targetHost')),
     tp: getNumberArrayFilter(items.find(f => f.field === 'targetPort')),
+    tr: getTransportFilter(items.find(f => f.field === 'transport')),
     oa: opened ? opened.after : undefined,
     ob: opened ? opened.before : undefined,
     ca: closed ? closed.after : undefined,
@@ -197,6 +202,7 @@ export default function HistoryTable({
         filterOperators: portOperators,
         renderCell: ({ value }) => (value ? value.toString() : ''),
       },
+      getTransportColumn(),
       {
         field: 'openedAt',
         type: 'dateTime',

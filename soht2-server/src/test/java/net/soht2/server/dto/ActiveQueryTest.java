@@ -105,7 +105,8 @@ class ActiveQueryTest {
     "targetPort:desc,DESC",
     "openedAt:asc,ASC",
     "bytesRead:desc,DESC",
-    "bytesWritten:asc,ASC"
+    "bytesWritten:asc,ASC",
+    "transport:desc,DESC"
   })
   void sortFields(String sort, SortingDir direction) {
     val order = ActiveQuery.fromRequest(params("sort", sort)).order();

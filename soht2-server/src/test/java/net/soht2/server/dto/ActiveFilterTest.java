@@ -42,7 +42,8 @@ class ActiveFilterTest {
           OPENED,
           null,
           0L,
-          0L);
+          0L,
+          null);
 
   static Soht2Connection conn(
       String id,
@@ -240,6 +241,46 @@ class ActiveFilterTest {
       assertThat(selected.subList(24, 30)).allMatch(c -> c.targetHost() == null);
       assertThat(selected.subList(0, 24)).allMatch(c -> c.targetHost() != null);
     }
+  }
+
+  static List<Soht2Connection> transportFixture() {
+    val transports = new String[] {"stream", null, "simple", "duplex", "simple"};
+    val list = new ArrayList<Soht2Connection>();
+    for (int i = 0; i < transports.length; i++)
+      list.add(
+          conn(
+                  String.format("00000000-0000-7000-8000-%012d", i),
+                  "alice",
+                  "10.0.0.1",
+                  "host",
+                  22,
+                  OPENED,
+                  0L,
+                  0L)
+              .withTransport(transports[i]));
+    return list;
+  }
+
+  @Test
+  void transportFilter() {
+    val data = transportFixture();
+    assertThat(data.stream().filter(filter("transport", "isAnyOf", "simple", "stream")))
+        .extracting(Soht2Connection::transport)
+        .containsExactly("stream", "simple", "simple");
+    assertThat(data.stream().filter(filter("transport", "equals", "DUPLEX")))
+        .extracting(Soht2Connection::transport)
+        .containsExactly("duplex");
+    assertThat(data.stream().filter(filter("transport", "isEmpty")))
+        .extracting(Soht2Connection::transport)
+        .containsExactly((String) null);
+  }
+
+  @Test
+  void transportSortPutsMissingLast() {
+    val selected = query("sort", "transport:asc", "sz", "1000").select(transportFixture()).data();
+    assertThat(selected)
+        .extracting(Soht2Connection::transport)
+        .containsExactly("duplex", "simple", "simple", "stream", null);
   }
 
   @Test

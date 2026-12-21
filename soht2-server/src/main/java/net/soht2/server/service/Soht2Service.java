@@ -30,6 +30,7 @@ import lombok.extern.slf4j.Slf4j;
 import lombok.val;
 import net.soht2.common.compress.DecompressedSizeExceededException;
 import net.soht2.common.dto.Soht2Connection;
+import net.soht2.common.dto.Soht2Protocol.TransportType;
 import net.soht2.common.dto.Soht2User;
 import net.soht2.server.config.Soht2ServerConfig;
 import net.soht2.server.dto.ActivePage;
@@ -156,7 +157,10 @@ public class Soht2Service {
     return connections.values().stream()
         .filter(sc -> usernames.contains(sc.soht2().user().username().toLowerCase()))
         .map(sc -> updateConnectionWithUser(sc, users::get))
-        .map(sc -> sc.soht2().withBytesExchanged(sc.bytesRead(), sc.bytesWritten()))
+        .map(sc ->
+            sc.soht2()
+                .withBytesExchanged(sc.bytesRead(), sc.bytesWritten())
+                .withTransport(sc.transportName()))
         .toList();
   }
 
@@ -178,7 +182,10 @@ public class Soht2Service {
     for (val sc : connections.values()) {
       val soht2 = sc.soht2();
       if (isVisible(soht2, cu))
-        captured.add(soht2.withBytesExchanged(sc.bytesRead(), sc.bytesWritten()));
+        captured.add(
+            soht2
+                .withBytesExchanged(sc.bytesRead(), sc.bytesWritten())
+                .withTransport(sc.transportName()));
     }
 
     val selection = query.select(captured);
@@ -239,7 +246,7 @@ public class Soht2Service {
           .map(v -> v.length)
           .filter(v -> v > 0)
           .ifPresent(v -> log.trace("exchange: id={}, in.length={}, encoding={}", id, v, encoding));
-    return findOpenedHttp(id)
+    return findOpenedHttp(id, TransportType.SIMPLE)
         .mapTry(sc -> {
           sc.lockBoth();
           try {
@@ -323,7 +330,7 @@ public class Soht2Service {
         .addArgument(() -> data == null ? 0 : data.length)
         .addArgument(encoding)
         .log();
-    return findOpenedHttp(id)
+    return findOpenedHttp(id, TransportType.DUPLEX)
         .andThenTry(sc -> {
           sc.writeLock().lock();
           Try.run(() -> applyUpload(sc, seq, data, encoding))
@@ -361,7 +368,7 @@ public class Soht2Service {
    */
   public Try<DownloadResult> download(UUID id, long seq) {
     log.trace("download: id={}, seq={}", id, seq);
-    return findOpenedHttp(id)
+    return findOpenedHttp(id, TransportType.DUPLEX)
         .mapTry(sc -> {
           sc.readLock().lock();
           return Try.of(() -> answerDownload(sc, seq))
@@ -392,14 +399,30 @@ public class Soht2Service {
   }
 
   /**
-   * Finds an opened connection for a simple or duplex request and binds it to HTTP requests.
-   * Answers {@code 409 Conflict}, without closing the connection, if a stream WebSocket owns it.
+   * Finds an opened connection for a simple or duplex request, binds it to HTTP requests, and
+   * records the transport of the request. Answers {@code 409 Conflict}, without closing the
+   * connection, if a stream WebSocket owns it.
    */
-  private Try<ServerConnection> findOpenedHttp(UUID id) {
+  private Try<ServerConnection> findOpenedHttp(UUID id, TransportType type) {
     return findOpened(id)
         .filter(
             ServerConnection::bindHttp,
-            () -> conflict(connectionIdMsg(id, "is bound to the stream transport")));
+            () -> conflict(connectionIdMsg(id, "is bound to the stream transport")))
+        .peek(sc -> recordTransport(sc, type));
+  }
+
+  /**
+   * Records the transport that carries data on a connection. The first recording signals live
+   * subscribers so that the connection mode is updated even before any byte is transferred.
+   *
+   * @param sc the connection
+   * @param type the observed transport
+   */
+  void recordTransport(ServerConnection sc, TransportType type) {
+    if (sc.recordTransport(type)) {
+      log.debug("recordTransport: id={}, transport={}", sc.soht2().id(), type);
+      connectionChangeNotifier.notifyConnectionsChanged(getOwnerUsername(sc.soht2()));
+    }
   }
 
   private void applyUpload(
@@ -639,7 +662,8 @@ public class Soht2Service {
         connection
             .soht2()
             .withClosedAt(LocalDateTime.now(ZoneId.systemDefault()))
-            .withBytesExchanged(connection.bytesRead(), connection.bytesWritten());
+            .withBytesExchanged(connection.bytesRead(), connection.bytesWritten())
+            .withTransport(connection.transportName());
     connections.remove(soht2.id());
     connectionChangeNotifier.notifyConnectionsChanged(getOwnerUsername(soht2));
     if (soht2ServerConfig.getHistory().isEnable()) soht2HistoryWriter.enqueue(soht2);

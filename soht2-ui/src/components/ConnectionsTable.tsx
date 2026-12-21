@@ -33,7 +33,12 @@ import {
   type TableSorting,
   toActiveFilterInputValue,
 } from '../api/soht2Api';
-import { getDataGridStyle, formatBytes, formatDateTime } from '../api/functions';
+import {
+  getDataGridStyle,
+  formatBytes,
+  formatDateTime,
+  getTransportColumn,
+} from '../api/functions';
 import { ConnectionChangedEvent, dispatchAppErrorEvent } from '../api/appEvents';
 import { useDebounce, useEventListener, useInterval, useWebSocket } from '../hooks';
 import HeaderMenuButton from '../controls/HeaderMenuButton';
@@ -47,6 +52,7 @@ type ConnectionVisibilityColumn =
   | 'clientHost'
   | 'targetHost'
   | 'targetPort'
+  | 'transport'
   | 'openedAt'
   | 'bytesRead'
   | 'bytesWritten';
@@ -420,6 +426,7 @@ export default function ConnectionsTable({
         valueGetter: Number,
         renderCell: ({ value }) => (value ? value.toString() : ''),
       },
+      getTransportColumn(),
       {
         field: 'openedAt',
         type: 'dateTime',

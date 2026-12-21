@@ -18,7 +18,8 @@ public enum HistorySorting implements SortingField {
   openedAt("opened_at"),
   closedAt("closed_at"),
   bytesRead("bytes_read"),
-  bytesWritten("bytes_written");
+  bytesWritten("bytes_written"),
+  transport("transport");
 
   private final String field;
 }

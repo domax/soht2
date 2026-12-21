@@ -17,7 +17,8 @@ public record Soht2Connection(
     LocalDateTime openedAt,
     LocalDateTime closedAt,
     Long bytesRead,
-    Long bytesWritten) {
+    Long bytesWritten,
+    String transport) {
 
   @Builder
   public Soht2Connection(
@@ -29,7 +30,8 @@ public record Soht2Connection(
       LocalDateTime openedAt,
       LocalDateTime closedAt,
       Long bytesRead,
-      Long bytesWritten) {
+      Long bytesWritten,
+      String transport) {
     this.id = ofNullable(id).orElseGet(AuxUtil::generateUUIDv7);
     this.user = user;
     this.clientHost = clientHost;
@@ -39,20 +41,62 @@ public record Soht2Connection(
     this.closedAt = closedAt;
     this.bytesRead = ofNullable(bytesRead).orElse(0L);
     this.bytesWritten = ofNullable(bytesWritten).orElse(0L);
+    this.transport = transport;
   }
 
   public Soht2Connection withUser(Soht2User user) {
     return new Soht2Connection(
-        id, user, clientHost, targetHost, targetPort, openedAt, closedAt, bytesRead, bytesWritten);
+        id,
+        user,
+        clientHost,
+        targetHost,
+        targetPort,
+        openedAt,
+        closedAt,
+        bytesRead,
+        bytesWritten,
+        transport);
   }
 
   public Soht2Connection withClosedAt(LocalDateTime closedAt) {
     return new Soht2Connection(
-        id, user, clientHost, targetHost, targetPort, openedAt, closedAt, bytesRead, bytesWritten);
+        id,
+        user,
+        clientHost,
+        targetHost,
+        targetPort,
+        openedAt,
+        closedAt,
+        bytesRead,
+        bytesWritten,
+        transport);
   }
 
   public Soht2Connection withBytesExchanged(Long bytesRead, Long bytesWritten) {
     return new Soht2Connection(
-        id, user, clientHost, targetHost, targetPort, openedAt, closedAt, bytesRead, bytesWritten);
+        id,
+        user,
+        clientHost,
+        targetHost,
+        targetPort,
+        openedAt,
+        closedAt,
+        bytesRead,
+        bytesWritten,
+        transport);
+  }
+
+  public Soht2Connection withTransport(String transport) {
+    return new Soht2Connection(
+        id,
+        user,
+        clientHost,
+        targetHost,
+        targetPort,
+        openedAt,
+        closedAt,
+        bytesRead,
+        bytesWritten,
+        transport);
   }
 }

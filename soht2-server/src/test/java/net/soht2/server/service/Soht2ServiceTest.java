@@ -41,6 +41,7 @@ import java.util.concurrent.TimeUnit;
 import lombok.val;
 import net.soht2.common.compress.Compressor;
 import net.soht2.common.dto.Soht2Connection;
+import net.soht2.common.dto.Soht2Protocol.TransportType;
 import net.soht2.common.dto.Soht2User;
 import net.soht2.server.config.Soht2ServerConfig;
 import net.soht2.server.entity.UserEntity;
@@ -363,6 +364,83 @@ class Soht2ServiceTest {
       assertThat(soht2Service.download(id, 1).isSuccess()).isTrue();
       assertThat(sc.binding()).isEqualTo(ServerConnection.Binding.HTTP);
       assertThat(sc.bindStream()).isFalse();
+    }
+  }
+
+  @Test
+  void testTransport_recordedOnlyOnce() {
+    try (val ignored = echoServer();
+        val sc = openConnection()) {
+      assertThat(sc.transport()).isNull();
+      assertThat(sc.transportName()).isNull();
+      assertThat(sc.recordTransport(TransportType.DUPLEX)).isTrue();
+      assertThat(sc.recordTransport(TransportType.SIMPLE)).isFalse();
+      assertThat(sc.transport()).isEqualTo(TransportType.DUPLEX);
+      assertThat(sc.transportName()).isEqualTo("duplex");
+    }
+  }
+
+  @Test
+  void testTransport_newConnectionHasNone() {
+    try (val ignored = echoServer();
+        val ignored1 = openConnection()) {
+      assertThat(soht2Service.list(authentication))
+          .singleElement()
+          .extracting(Soht2Connection::transport)
+          .isNull();
+    }
+  }
+
+  @Test
+  void testTransport_exchangeRecordsSimpleAndKeepsIt() {
+    try (val ignored = echoServer();
+        val sc = openConnection()) {
+      val id = sc.soht2().id();
+      val data = new byte[] {1, 2, 3};
+      assertThat(soht2Service.exchange(id, data, null).isSuccess()).isTrue();
+      assertThat(soht2Service.upload(id, 1, data, null).isSuccess()).isTrue();
+      assertThat(sc.transport()).isEqualTo(TransportType.SIMPLE);
+      assertThat(soht2Service.list(authentication))
+          .singleElement()
+          .extracting(Soht2Connection::transport)
+          .isEqualTo("simple");
+    }
+  }
+
+  @Test
+  void testTransport_uploadOrDownloadRecordsDuplex() {
+    soht2ServerConfig.setDownloadHoldTimeout(Duration.ofMillis(100));
+    try (val ignored = echoServer();
+        val uploaded = openConnection();
+        val downloaded = openConnection()) {
+      assertThat(soht2Service.upload(uploaded.soht2().id(), 1, new byte[] {1}, null).isSuccess())
+          .isTrue();
+      assertThat(soht2Service.download(downloaded.soht2().id(), 1).isSuccess()).isTrue();
+      assertThat(soht2Service.list(authentication))
+          .extracting(Soht2Connection::transport)
+          .containsExactly("duplex", "duplex");
+    }
+  }
+
+  @Test
+  void testTransport_rejectedRequestDoesNotRecord() {
+    try (val ignored = echoServer();
+        val sc = openConnection()) {
+      assertThat(sc.bindStream()).isTrue();
+      assertConflict(soht2Service.exchange(sc.soht2().id(), new byte[] {1}, null));
+      assertThat(sc.transport()).isNull();
+    }
+  }
+
+  @Test
+  void testTransport_firstRecordingNotifiesOwnerOnce() {
+    try (val ignored = echoServer();
+        val sc = openConnection()) {
+      val id = sc.soht2().id();
+      clearInvocations(connectionChangeNotifier);
+      assertThat(soht2Service.exchange(id, null, null).isSuccess()).isTrue();
+      assertThat(soht2Service.exchange(id, null, null).isSuccess()).isTrue();
+      verify(connectionChangeNotifier, times(1)).notifyConnectionsChanged("system");
     }
   }
 
@@ -795,7 +873,7 @@ class Soht2ServiceTest {
       assertThat(transferChangeSampler.sample(sc, System.nanoTime())).isFalse();
 
       sc.close();
-      verify(connectionChangeNotifier, times(2)).notifyConnectionsChanged("system");
+      verify(connectionChangeNotifier, times(3)).notifyConnectionsChanged("system");
 
       clearInvocations(connectionChangeNotifier);
       val later = System.nanoTime() + Duration.ofHours(2).toNanos();
@@ -830,9 +908,9 @@ class Soht2ServiceTest {
 
         val later = System.nanoTime() + Duration.ofHours(2).toNanos();
         assertThat(transferChangeSampler.sample(sc, later)).isTrue();
-        verify(connectionChangeNotifier, times(2)).notifyConnectionsChanged("system");
+        verify(connectionChangeNotifier, times(3)).notifyConnectionsChanged("system");
       }
-      verify(connectionChangeNotifier, times(3)).notifyConnectionsChanged("system");
+      verify(connectionChangeNotifier, times(4)).notifyConnectionsChanged("system");
       assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
     } finally {
       connectionChangeNotifier.unregister(blocked);

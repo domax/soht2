@@ -81,6 +81,9 @@ not advertise it or the upgrade fails (see [Transport](#transport) for details).
 However, the `stream` mode is more efficient than `duplex` when it is available, as it reduces the
 number of concurrent HTTP requests and allows for better flow control and keepalive mechanisms.
 
+The admin UI shows the mode each connection actually uses (after any fallback) in the **Mode**
+column of the Connections and History screens.
+
 How to Configure And Run
 ------------------------
 

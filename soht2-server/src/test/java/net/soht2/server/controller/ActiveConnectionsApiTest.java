@@ -45,6 +45,7 @@ class ActiveConnectionsApiTest {
   static final JsonMapper JSON = JsonMapper.builder().build();
   static final String ADMIN =
       "Basic " + Base64.getEncoder().encodeToString("admin:test".getBytes(StandardCharsets.UTF_8));
+  static final String[] TRANSPORTS = {"simple", "duplex", "stream", null};
 
   @LocalServerPort int port;
   @Autowired Soht2Service soht2Service;
@@ -82,6 +83,7 @@ class ActiveConnectionsApiTest {
       when(sc.soht2()).thenReturn(soht2);
       when(sc.bytesRead()).thenReturn((long) i);
       when(sc.bytesWritten()).thenReturn(0L);
+      when(sc.transportName()).thenReturn(TRANSPORTS[i % TRANSPORTS.length]);
       connections().put(soht2.id(), sc);
     }
   }
@@ -109,6 +111,14 @@ class ActiveConnectionsApiTest {
     assertThat(names)
         .containsExactlyInAnyOrder(
             "pg", "sz", "sort", "filterField", "filterOperator", "filterValue");
+    active
+        .path("parameters")
+        .forEach(p -> {
+          if ("filterField".equals(p.path("name").asString()))
+            assertThat(p.path("schema").path("enum").toString()).contains("\"transport\"");
+          if ("sort".equals(p.path("name").asString()))
+            assertThat(p.path("description").asString()).contains("transport");
+        });
 
     for (val op :
         new String[][] {
@@ -157,6 +167,27 @@ class ActiveConnectionsApiTest {
     val body = JSON.readTree(response.body());
     assertThat(body.path("totalItems").asLong()).isEqualTo(2_000);
     assertThat(body.path("data").size()).isEqualTo(20);
+  }
+
+  @Test
+  void active_transportSortFilterAndField() {
+    addSynthetic(8);
+    val response =
+        get(
+            "/api/connection/active?sort=transport:asc&filterField=transport"
+                + "&filterOperator=isAnyOf&filterValue=simple&filterValue=STREAM",
+            true);
+    assertThat(response.statusCode()).isEqualTo(200);
+    val body = JSON.readTree(response.body());
+    assertThat(body.path("totalItems").asLong()).isEqualTo(4);
+    val modes = new java.util.ArrayList<String>();
+    body.path("data").forEach(c -> modes.add(c.path("transport").asString()));
+    assertThat(modes).containsExactly("simple", "simple", "stream", "stream");
+
+    val legacy = JSON.readTree(get("/api/connection", true).body());
+    val legacyModes = new java.util.ArrayList<String>();
+    legacy.forEach(c -> legacyModes.add(c.path("transport").asString(null)));
+    assertThat(legacyModes).containsOnly("simple", "duplex", "stream", null).hasSize(8);
   }
 
   @Test

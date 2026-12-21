@@ -31,6 +31,7 @@ class Soht2ConnectionTest {
             .closedAt(timestamp.plusDays(3))
             .bytesRead(100L)
             .bytesWritten(200L)
+            .transport("stream")
             .build();
     assertThat(object.id()).isNotNull();
     assertThat(object.targetHost()).isEqualTo("a");
@@ -51,5 +52,18 @@ class Soht2ConnectionTest {
     val deserialized = jsonMapper.readValue(json, Soht2Connection.class);
 
     assertThat(deserialized).isEqualTo(object);
+  }
+
+  @Test
+  void transportSurvivesCopies() {
+    val object =
+        Soht2Connection.builder().transport(Soht2Protocol.TransportType.DUPLEX.wireName()).build();
+    assertThat(object.transport()).isEqualTo("duplex");
+    assertThat(object.withUser(Soht2User.builder().username("u").build()).transport())
+        .isEqualTo("duplex");
+    assertThat(object.withClosedAt(LocalDateTime.now()).transport()).isEqualTo("duplex");
+    assertThat(object.withBytesExchanged(1L, 2L).transport()).isEqualTo("duplex");
+    assertThat(object.withTransport("stream").transport()).isEqualTo("stream");
+    assertThat(Soht2Connection.builder().build().transport()).isNull();
   }
 }

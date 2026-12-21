@@ -11,6 +11,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import lombok.val;
+import net.soht2.common.dto.Soht2Protocol.TransportType;
 import net.soht2.server.config.Soht2ServerConfig;
 import org.jspecify.annotations.Nullable;
 import org.springframework.security.core.Authentication;
@@ -80,6 +81,7 @@ public class Soht2StreamService {
             .build();
     log.info("start: id={}, encoding={}", sc.soht2().id(), encoding);
     streamSession.start();
+    soht2Service.recordTransport(sc, TransportType.STREAM);
     return streamSession;
   }
 }

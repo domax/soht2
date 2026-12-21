@@ -76,6 +76,96 @@ class Soht2HistoryServiceTest {
         .isNotEmpty();
   }
 
+  @SuppressWarnings("java:S5853")
+  @Test
+  void addHistory_storesTransport() {
+    java.util.function.Supplier<Soht2Connection> base =
+        () ->
+            Soht2Connection.builder()
+                .id(UUID.randomUUID())
+                .user(Soht2User.builder().username("admin").build())
+                .clientHost("192.168.1.100")
+                .targetHost("localhost")
+                .targetPort(22)
+                .openedAt(LocalDateTime.parse("2025-08-08T16:00"))
+                .closedAt(LocalDateTime.parse("2025-08-08T17:00"))
+                .build();
+    val duplex = base.get().withTransport("duplex");
+    val missing = base.get();
+
+    soht2HistoryService.addHistory(duplex);
+    soht2HistoryService.addHistory(missing);
+
+    val stored = historyEntityRepository.findAll();
+    assertThat(stored)
+        .filteredOn(e -> e.getConnectionId().equals(duplex.id()))
+        .singleElement()
+        .extracting(e -> e.toSoht2Connection().transport())
+        .isEqualTo("duplex");
+    assertThat(stored)
+        .filteredOn(e -> e.getConnectionId().equals(missing.id()))
+        .singleElement()
+        .extracting(e -> e.toSoht2Connection().transport())
+        .isNull();
+  }
+
+  @ParameterizedTest
+  @CsvSource({"'',8", "simple,2", "duplex:stream,5", "stream,3"})
+  void searchHistory_transports(String transports, int expected) {
+    createHistory();
+    val set = transports.isEmpty() ? Set.<String>of() : Set.of(transports.split(":"));
+    val paging =
+        HistoryPaging.builder()
+            .pageNumber(0)
+            .pageSize(1)
+            .sorting(List.of(HistoryOrder.builder().field(HistorySorting.openedAt).build()))
+            .build();
+
+    val actual =
+        soht2HistoryService.searchHistory(
+            null, null, null, null, Set.of(), set, null, null, null, null, paging, auth);
+
+    assertThat(actual.totalItems()).isEqualTo(expected);
+    assertThat(actual.data())
+        .hasSize(1)
+        .allMatch(c -> set.isEmpty() || set.contains(c.transport()));
+  }
+
+  @Test
+  void searchHistory_sortByTransport() {
+    createHistory();
+    val paging =
+        HistoryPaging.builder()
+            .pageNumber(0)
+            .pageSize(10)
+            .sorting(
+                List.of(
+                    HistoryOrder.builder()
+                        .field(HistorySorting.transport)
+                        .direction(SortingDir.DESC)
+                        .build()))
+            .build();
+
+    val actual =
+        soht2HistoryService.searchHistory(
+            null,
+            null,
+            null,
+            null,
+            Set.of(),
+            Set.of("simple", "duplex", "stream"),
+            null,
+            null,
+            null,
+            null,
+            paging,
+            auth);
+
+    assertThat(actual.data())
+        .extracting(Soht2Connection::transport)
+        .containsExactly("stream", "stream", "stream", "simple", "simple", "duplex", "duplex");
+  }
+
   @Test
   void deleteHistory_OK() {
     val he1 =
@@ -146,7 +236,7 @@ class Soht2HistoryServiceTest {
 
     val actual =
         soht2HistoryService.searchHistory(
-            null, null, null, null, Set.of(), null, null, null, null, paging, auth);
+            null, null, null, null, Set.of(), Set.of(), null, null, null, null, paging, auth);
 
     assertThat(actual.totalItems()).isEqualTo(historySoht2.size());
     assertThat(actual.paging()).isEqualTo(paging);
@@ -182,6 +272,7 @@ class Soht2HistoryServiceTest {
             clientHost,
             targetHost,
             targetPorts,
+            Set.of(),
             openedAfter,
             openedBefore,
             closedAfter,
@@ -236,6 +327,7 @@ class Soht2HistoryServiceTest {
                 .closedAt(LocalDateTime.parse("2025-08-08T17:10"))
                 .bytesRead(300L)
                 .bytesWritten(400L)
+                .transport("simple")
                 .build(),
             HistoryEntity.builder() // 2
                 .userName("user1")
@@ -247,6 +339,7 @@ class Soht2HistoryServiceTest {
                 .closedAt(LocalDateTime.parse("2025-08-08T17:20"))
                 .bytesRead(500L)
                 .bytesWritten(600L)
+                .transport("duplex")
                 .build(),
             HistoryEntity.builder() // 3
                 .userName("user1")
@@ -258,6 +351,7 @@ class Soht2HistoryServiceTest {
                 .closedAt(LocalDateTime.parse("2025-08-08T17:30"))
                 .bytesRead(700L)
                 .bytesWritten(800L)
+                .transport("stream")
                 .build(),
             HistoryEntity.builder() // 4
                 .userName("user2")
@@ -269,6 +363,7 @@ class Soht2HistoryServiceTest {
                 .closedAt(LocalDateTime.parse("2025-08-08T17:40"))
                 .bytesRead(900L)
                 .bytesWritten(1000L)
+                .transport("simple")
                 .build(),
             HistoryEntity.builder() // 5
                 .userName("user2")
@@ -280,6 +375,7 @@ class Soht2HistoryServiceTest {
                 .closedAt(LocalDateTime.parse("2025-08-08T17:50"))
                 .bytesRead(1100L)
                 .bytesWritten(1200L)
+                .transport("duplex")
                 .build(),
             HistoryEntity.builder() // 6
                 .userName("user2")
@@ -291,6 +387,7 @@ class Soht2HistoryServiceTest {
                 .closedAt(LocalDateTime.parse("2025-08-08T18:00"))
                 .bytesRead(1200L)
                 .bytesWritten(1300L)
+                .transport("stream")
                 .build(),
             HistoryEntity.builder() // 7
                 .userName("user2")
@@ -302,6 +399,7 @@ class Soht2HistoryServiceTest {
                 .closedAt(LocalDateTime.parse("2025-08-08T18:10"))
                 .bytesRead(1400L)
                 .bytesWritten(1500L)
+                .transport("stream")
                 .build()));
   }
 

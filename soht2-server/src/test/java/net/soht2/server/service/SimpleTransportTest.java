@@ -187,9 +187,9 @@ class SimpleTransportTest {
 
         val later = System.nanoTime() + Duration.ofHours(2).toNanos();
         assertThat(sampler.sample(sc, later)).isTrue();
-        verify(notifier, times(2)).notifyConnectionsChanged("test");
-        sc.close();
         verify(notifier, times(3)).notifyConnectionsChanged("test");
+        sc.close();
+        verify(notifier, times(4)).notifyConnectionsChanged("test");
         assertThat(sampler.sample(sc, later + Duration.ofHours(2).toNanos())).isFalse();
       }
       assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));

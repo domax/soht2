@@ -1,6 +1,8 @@
 /* SOHT2 © Licensed under MIT 2025. */
 package net.soht2.server.service;
 
+import static java.util.Optional.ofNullable;
+
 import io.vavr.control.Try;
 import java.io.Closeable;
 import java.io.IOException;
@@ -27,6 +29,7 @@ import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
 import lombok.val;
 import net.soht2.common.dto.Soht2Connection;
+import net.soht2.common.dto.Soht2Protocol.TransportType;
 import org.jspecify.annotations.Nullable;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
@@ -86,6 +89,10 @@ public class ServerConnection implements Closeable {
 
   @Getter(AccessLevel.NONE)
   AtomicReference<Binding> binding = new AtomicReference<>(Binding.NONE);
+
+  /** The transport that first carried data on this connection; set once, never changed. */
+  @Getter(AccessLevel.NONE)
+  AtomicReference<@Nullable TransportType> transport = new AtomicReference<>();
 
   /** The stream WebSocket attached to this connection, if any. */
   @Getter(AccessLevel.NONE)
@@ -247,6 +254,26 @@ public class ServerConnection implements Closeable {
   /** Returns the transport family this connection is bound to. */
   public Binding binding() {
     return binding.get();
+  }
+
+  /** Returns the transport that first carried data on this connection, if any yet. */
+  public @Nullable TransportType transport() {
+    return transport.get();
+  }
+
+  /** Returns the wire name of {@link #transport()}, or {@code null} when it is not known yet. */
+  public @Nullable String transportName() {
+    return ofNullable(transport.get()).map(TransportType::wireName).orElse(null);
+  }
+
+  /**
+   * Records the transport that carries data on this connection unless one is already recorded.
+   *
+   * @param type the observed transport
+   * @return {@code true} if this call recorded the transport
+   */
+  public boolean recordTransport(TransportType type) {
+    return transport.compareAndSet(null, type);
   }
 
   /**

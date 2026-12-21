@@ -10,6 +10,7 @@ Tips & Tricks for SOHT2 Server
   * [Alternative Database](#alternative-database)
   * [Web Consoles](#web-consoles)
     * [Active Connections Paging](#active-connections-paging)
+    * [Connection History Query](#connection-history-query)
   * [Authentication Cache](#authentication-cache)
   * [Duplex Transport](#duplex-transport)
   * [Stream Transport](#stream-transport)
@@ -233,15 +234,19 @@ their own, including in totals. Parameters:
 |------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `pg`                                           | Zero-based page number (default `0`).                                                                                                                           |
 | `sz`                                           | Page size, `1`..`1000` (default `50`).                                                                                                                          |
-| `sort`                                         | One `field[:asc\|desc]` (default `openedAt:desc`); fields: `id`, `username`, `clientHost`, `targetHost`, `targetPort`, `openedAt`, `bytesRead`, `bytesWritten`. |
+| `sort`                                         | One `field[:asc\|desc]` (default `openedAt:desc`); fields: `id`, `username`, `clientHost`, `targetHost`, `targetPort`, `openedAt`, `bytesRead`, `bytesWritten`, `transport`. |
 | `filterField`, `filterOperator`, `filterValue` | Optional single filter; repeat `filterValue` for `isAnyOf`. Dates are local `yyyy-MM-ddTHH:mm`.                                                                 |
+
+`transport` is the mode the server observed for the connection: `simple`, `duplex`, or `stream`.
+It is missing until the first data request or stream attach, and the UI shows such rows as `—`.
+Filter it as text, e.g. `filterField=transport&filterOperator=isAnyOf&filterValue=simple&filterValue=stream`.
 
 Invalid paging, sorting, or filtering returns HTTP 400 instead of an unfiltered list. The
 response is a page object:
 
 ```json
 {
-  "data": [ { "id": "…", "user": { "username": "alice" }, "targetHost": "squid", "targetPort": 3128 } ],
+  "data": [ { "id": "…", "user": { "username": "alice" }, "targetHost": "squid", "targetPort": 3128, "transport": "duplex" } ],
   "paging": { "pageNumber": 0, "pageSize": 50, "sorting": [ { "field": "openedAt", "direction": "DESC" } ] },
   "totalItems": 1234,
   "totalPages": 25
@@ -253,6 +258,19 @@ and keeps working unchanged for compatibility; no removal date is set. It is mar
 the OpenAPI document. To migrate, call `GET /api/connection/active?pg=0&sz=100`, read the
 connections from `data`, and request further pages (`pg=1`, `pg=2`, …) while `pg + 1 < totalPages`
 if you really need all of them.
+
+### Connection History Query
+
+The **History** screen uses `GET /api/connection/history`. Besides the text (`un`, `id`, `ch`,
+`th`), target port (`tp`), and date (`oa`, `ob`, `ca`, `cb`) filters, it accepts `tr` to keep only
+connections that used the given transport modes. Repeat `tr` for several modes; values are
+case-insensitive (`simple`, `duplex`, `stream`), and any other value returns HTTP 400. History
+recorded before the server started tracking modes has no mode and never matches `tr`. Sorting by
+`transport` is also supported:
+
+```
+GET /api/connection/history?tr=simple&tr=stream&sort=transport:asc&pg=0&sz=10
+```
 
 Authentication Cache
 --------------------

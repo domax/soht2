@@ -21,7 +21,8 @@ public enum ActiveSorting implements SortingField {
   targetPort(FieldType.NUMBER, Soht2Connection::targetPort),
   openedAt(FieldType.DATE, Soht2Connection::openedAt),
   bytesRead(FieldType.NUMBER, Soht2Connection::bytesRead),
-  bytesWritten(FieldType.NUMBER, Soht2Connection::bytesWritten);
+  bytesWritten(FieldType.NUMBER, Soht2Connection::bytesWritten),
+  transport(FieldType.TEXT, Soht2Connection::transport);
 
   /** Value type of an active query field; it determines comparison and filter operators. */
   public enum FieldType {

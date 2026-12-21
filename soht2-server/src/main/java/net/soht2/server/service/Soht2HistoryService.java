@@ -61,6 +61,7 @@ public class Soht2HistoryService {
                 .closedAt(connection.closedAt())
                 .bytesRead(connection.bytesRead())
                 .bytesWritten(connection.bytesWritten())
+                .transport(connection.transport())
                 .build())
         .mapTry(historyEntityRepository::save)
         .onSuccess(v -> log.debug("addHistory: {}", v))
@@ -89,6 +90,7 @@ public class Soht2HistoryService {
    * @param clientHost the client hosts to filter the history records by
    * @param targetHost the target hosts to filter the history records by
    * @param targetPorts a collection of target ports to filter the history records by
+   * @param transports a collection of lowercase transport modes to filter the history records by
    * @param openedAfter the minimum opened date-time to filter the history records by
    * @param openedBefore the maximum opened date-time to filter the history records by
    * @param closedAfter the minimum closed date-time to filter the history records by
@@ -110,6 +112,7 @@ public class Soht2HistoryService {
       @Nullable String clientHost,
       @Nullable String targetHost,
       Collection<Integer> targetPorts,
+      Collection<String> transports,
       @Nullable LocalDateTime openedAfter,
       @Nullable LocalDateTime openedBefore,
       @Nullable LocalDateTime closedAfter,
@@ -124,6 +127,7 @@ public class Soht2HistoryService {
             + ", clientHost={}"
             + ", targetHost={}"
             + ", targetPorts={}"
+            + ", transports={}"
             + ", openedAfter={}"
             + ", openedBefore={}"
             + ", closedAfter={}"
@@ -135,6 +139,7 @@ public class Soht2HistoryService {
         clientHost,
         targetHost,
         targetPorts,
+        transports,
         openedAfter,
         openedBefore,
         closedAfter,
@@ -158,6 +163,7 @@ public class Soht2HistoryService {
             clientHostLike,
             targetHostLike,
             targetPorts,
+            transports,
             openedAfter,
             openedBefore,
             closedAfter,
@@ -171,6 +177,7 @@ public class Soht2HistoryService {
                     clientHostLike,
                     targetHostLike,
                     targetPorts,
+                    transports,
                     openedAfter,
                     openedBefore,
                     closedAfter,

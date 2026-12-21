@@ -35,6 +35,7 @@ import net.soht2.server.service.Soht2Service;
 import net.soht2.server.test.UTHelper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -532,6 +533,7 @@ class ConnectionControllerTest {
             any(),
             any(),
             anyCollection(),
+            anyCollection(),
             any(),
             any(),
             any(),
@@ -569,11 +571,56 @@ class ConnectionControllerTest {
             eq("168.1"),
             eq(".com"),
             eq(Set.of(22, 80, 443)),
+            eq(Set.of()),
             eq(LocalDateTime.parse("2025-08-07T21:00")),
             eq(LocalDateTime.parse("2025-08-07T22:00")),
             eq(LocalDateTime.parse("2025-08-07T21:30")),
             eq(LocalDateTime.parse("2025-08-07T22:30")),
             eq(paging),
+            any(Authentication.class));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"simple:stream,simple:stream", "SIMPLE,simple", "' Duplex ',duplex"})
+  void searchHistory_transports(String query, String expected) throws Exception {
+    mockMvc
+        .perform(get("/api/connection/history").queryParam("tr", query.split(":")))
+        .andExpect(status().isOk());
+
+    verify(soht2HistoryService)
+        .searchHistory(
+            any(),
+            any(),
+            any(),
+            any(),
+            eq(Set.of()),
+            eq(Set.of(expected.split(":"))),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(HistoryPaging.class),
+            any(Authentication.class));
+  }
+
+  @Test
+  void searchHistory_unknownTransport_BadRequest() throws Exception {
+    mockMvc
+        .perform(get("/api/connection/history").queryParam("tr", "simple", "udp"))
+        .andExpect(status().isBadRequest());
+    verify(soht2HistoryService, never())
+        .searchHistory(
+            any(),
+            any(),
+            any(),
+            any(),
+            anyCollection(),
+            anyCollection(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(HistoryPaging.class),
             any(Authentication.class));
   }
 

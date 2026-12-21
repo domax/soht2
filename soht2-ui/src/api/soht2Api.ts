@@ -24,7 +24,11 @@ export interface Soht2Connection {
   closedAt?: ISODateTime | null;
   bytesRead?: number | null;
   bytesWritten?: number | null;
+  transport?: TransportMode | null; // missing until the server observes the first data request
 }
+
+export const TRANSPORT_MODES = ['simple', 'duplex', 'stream'] as const;
+export type TransportMode = (typeof TRANSPORT_MODES)[number];
 
 // Paging related
 export type SortingDirUpper = 'ASC' | 'DESC';
@@ -39,7 +43,8 @@ export type HistorySortColumn =
   | 'openedAt'
   | 'closedAt'
   | 'bytesRead'
-  | 'bytesWritten';
+  | 'bytesWritten'
+  | 'transport';
 
 export type TableSorting<SortColumn extends string> = {
   column: SortColumn | null;
@@ -78,7 +83,8 @@ export type ActiveSortColumn =
   | 'targetPort'
   | 'openedAt'
   | 'bytesRead'
-  | 'bytesWritten';
+  | 'bytesWritten'
+  | 'transport';
 export type ActiveOrder = SortingOrder<ActiveSortColumn>;
 export type ActivePaging = Paging<ActiveSortColumn> & { sorting?: ActiveOrder[] | null };
 export type ActivePage = Page<Soht2Connection, ActiveSortColumn> & { paging?: ActivePaging | null };
@@ -246,10 +252,11 @@ export const httpClient = new HttpClient({ baseUrl: apiBaseUrl });
  * otherwise derives the scheme and host from the current location, matching {@link httpClient}.
  */
 export function wsUrl(path: string, query?: Record<string, string>): string {
+  const loc = globalThis.location;
   const base = apiBaseUrl.startsWith('http')
     ? apiBaseUrl.replace(/^http/, 'ws')
-    : `${globalThis.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${globalThis.location.host}${apiBaseUrl}`;
-  const url = new URL(base + path, globalThis.location.origin);
+    : `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}${apiBaseUrl}`; // NOSONAR typescript:S3358
+  const url = new URL(base + path, loc.origin);
   if (query) {
     for (const [k, v] of Object.entries(query)) url.searchParams.append(k, v);
   }
@@ -273,7 +280,7 @@ export const WsApi = {
    * user. The ticket is presented as a query parameter on the WebSocket handshake.
    */
   issueTicket: async (client: HttpClient = httpClient): Promise<WsTicket> => {
-    return client.postJson<WsTicket>('/api/ws-ticket', undefined);
+    return client.postJson<WsTicket>('/api/ws-ticket');
   },
 };
 
@@ -347,6 +354,7 @@ export type HistoryFilters = {
   ch?: string; // client host occurrence
   th?: string; // target host occurrence
   tp?: number[]; // target ports e.g. [80, 443]
+  tr?: TransportMode[]; // transport modes e.g. ['simple', 'stream']
   oa?: ISODateTime; // opened after
   ob?: ISODateTime; // opened before
   ca?: ISODateTime; // closed after
@@ -386,6 +394,7 @@ const ACTIVE_COLUMNS: readonly ActiveSortColumn[] = [
   'openedAt',
   'bytesRead',
   'bytesWritten',
+  'transport',
 ];
 const ACTIVE_NUMBER_COLUMNS: ReadonlySet<ActiveSortColumn> = new Set([
   'targetPort',

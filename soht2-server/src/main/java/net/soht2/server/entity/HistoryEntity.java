@@ -54,6 +54,9 @@ public class HistoryEntity {
   @Column(name = "bytes_written", nullable = false, updatable = false)
   private Long bytesWritten;
 
+  @Column(name = "transport", updatable = false)
+  private String transport;
+
   @SuppressWarnings("java:S2097")
   @Override
   public boolean equals(Object o) {
@@ -78,7 +81,8 @@ public class HistoryEntity {
         && Objects.equals(openedAt, that.openedAt)
         && Objects.equals(closedAt, that.closedAt)
         && Objects.equals(bytesRead, that.bytesRead)
-        && Objects.equals(bytesWritten, that.bytesWritten);
+        && Objects.equals(bytesWritten, that.bytesWritten)
+        && Objects.equals(transport, that.transport);
   }
 
   @Override
@@ -98,6 +102,7 @@ public class HistoryEntity {
         .closedAt(closedAt)
         .bytesRead(bytesRead)
         .bytesWritten(bytesWritten)
+        .transport(transport)
         .build();
   }
 }
