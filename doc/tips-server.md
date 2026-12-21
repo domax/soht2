@@ -338,6 +338,9 @@ events refresh the connections table without polling. The client requests a sing
   in `soht2.server.cors.allowed-origins`; same-origin handshakes are always allowed.
 * Reverse proxies in front of the server must allow WebSocket upgrades; keep proxy timeouts and
   upgrade headers enabled (e.g. Nginx `proxy_read_timeout` and `proxy_set_header Upgrade ...`).
+  Proxies may still close an established WebSocket when their idle timeout elapses; the UI then
+  re-establishes it immediately, retrying once after 5 seconds before falling back to manual
+  refresh, so a page reload is not required.
 * Signals carry no connection data (`{"type":"connections-changed"}`); the UI reloads the table
   instead. Administrators receive signals for every connection, other users only for their own.
 * Besides opening and closing, an active connection signals a transfer change when its displayed
