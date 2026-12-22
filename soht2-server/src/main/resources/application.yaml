@@ -6,13 +6,9 @@ spring:
   threads.virtual.enabled: true
   jackson:
     date-format: tools.jackson.databind.util.StdDateFormat
-    datatype:
-      datetime:
-        write-dates-as-timestamps: false
-    serialization:
-      fail-on-empty-beans: false
-    deserialization:
-      fail-on-unknown-properties: false
+    datatype.datetime.write-dates-as-timestamps: false
+    serialization.fail-on-empty-beans: false
+    deserialization.fail-on-unknown-properties: false
     default-property-inclusion: non_null
   datasource:
     url: jdbc:h2:file:${soht2.server.database-path}
@@ -45,8 +41,8 @@ management:
 logging.level:
   root: info
   # CachingAuthenticationProvider intentionally wraps the UserDetailsService
-  org.springframework.security.config.annotation.authentication.configuration.InitializeUserDetailsBeanManagerConfigurer: error
   net.soht2.server.config.CachingAuthenticationProvider: info
+  org.springframework.security.config.annotation.authentication.configuration.InitializeUserDetailsBeanManagerConfigurer: error
 
 server:
   address: 0.0.0.0
