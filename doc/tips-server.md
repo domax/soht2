@@ -132,6 +132,15 @@ make it publicly accessible by URL like `https://example.com/soht2`, you may do 
     ```nginx configuration
     location /soht2/ {
       proxy_pass http://localhost:8080/soht2/;
+
+      # Required for WebSocket support
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_read_timeout 3600s;
+      proxy_send_timeout 3600s;
+  
+      # Standard proxy headers
       proxy_set_header X-Real-IP $remote_addr;
       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
       proxy_set_header Host $host;
@@ -141,11 +150,15 @@ make it publicly accessible by URL like `https://example.com/soht2`, you may do 
    or, for Apache Httpd:
     ```apache configuration
     <Location "/soht2/">
-      ProxyPass "http://localhost:8080/soht2/"
+      # Proxy HTTP and WebSocket traffic (Apache 2.4.47+)
+      ProxyPass "http://localhost:8080/soht2/" upgrade=websocket timeout=3600
       ProxyPassReverse "http://localhost:8080/soht2/"
-      RequestHeader set X-Real-IP %{REMOTE_ADDR}s
-      RequestHeader set X-Forwarded-For %{REMOTE_ADDR}s
+  
+      # Forwarded headers
+      ProxyPreserveHost On
       RequestHeader set X-Forwarded-Proto "https"
+      RequestHeader set X-Real-IP "%{REMOTE_ADDR}s"
+      # Note: Apache automatically sets X-Forwarded-For, X-Forwarded-Host, and X-Forwarded-Server
     </Location>
     ```
 
@@ -157,9 +170,10 @@ Fast Reset
 
 If you need to reset the SOHT2 server quickly, you can delete the database file specified in the
 `soht2.server.database-path` property in the `application-server.yaml` file (it has the `.mv.db`
-extension - e.g. `soht2.mv.db`) and restart service. This will remove all users and connections,
-allowing you to start fresh. However, be cautious as this action is irreversible and will delete all
-stored data.
+extension - e.g. `soht2.mv.db`) and restart service. This will remove all users and connection
+history, allowing you to start fresh.
+
+_However, be cautious as this action is irreversible and will delete all stored data._
 
 Alternative Database
 --------------------
@@ -265,12 +279,7 @@ The **History** screen uses `GET /api/connection/history`. Besides the text (`un
 `th`), target port (`tp`), and date (`oa`, `ob`, `ca`, `cb`) filters, it accepts `tr` to keep only
 connections that used the given transport modes. Repeat `tr` for several modes; values are
 case-insensitive (`simple`, `duplex`, `stream`), and any other value returns HTTP 400. History
-recorded before the server started tracking modes has no mode and never matches `tr`. Sorting by
-`transport` is also supported:
-
-```
-GET /api/connection/history?tr=simple&tr=stream&sort=transport:asc&pg=0&sz=10
-```
+recorded before the server started tracking modes has no mode and never matches `tr`.
 
 Authentication Cache
 --------------------

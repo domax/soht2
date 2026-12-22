@@ -10,7 +10,7 @@ activate "SOHT2 Client"
 
 "SOHT2 Client" -> "SOHT2 Server" ++: open session (transport: simple)
 "SOHT2 Server" -> "Target Socket" **: open socket
-"SOHT2 Server" --> "SOHT2 Client" --: done (transport: simple)
+"SOHT2 Server" --> "SOHT2 Client" --: done (transports: simple, duplex, stream)
 
 alt #AliceBlue exchange
 

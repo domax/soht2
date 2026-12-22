@@ -124,7 +124,7 @@ Both the client and server components can be run using Java, so on both sides yo
    `soht2.server.admin-username`, and `soht2.server.default-admin-password` to create database and
    admin user for the server.
 
-   The server advertises the duplex transport (see [Transport](#transport)) and holds each download
+   The server advertises the duplex transport (see ["Transport"](#transport)) and holds each download
    request for up to `soht2.server.download-hold-timeout`. Any reverse proxy in front of the server
    must allow requests to last longer than this hold time (e.g. Nginx `proxy_read_timeout`, 60s by
    default).
@@ -141,25 +141,20 @@ Both the client and server components can be run using Java, so on both sides yo
    minimum spacing between transfer signals of one connection. It is not an exact delivery
    deadline and does not delay opening or closing signals.
 
-   The opt-in `stream` transport (see [Transport](#transport)) upgrades each connection to a
+   The opt-in `stream` transport (see ["Transport"](#transport)) upgrades each connection to a
    WebSocket at `/api/connection/{id}/stream`, authenticated with the tunnel user's credentials.
    Reverse proxies must allow WebSocket upgrades on that path and keep their idle timeout above the
    client's `soht2.client.stream.ping-interval`; otherwise clients fall back to duplex. A stream
    client that sends nothing, not even pings, for `soht2.server.abandoned-connections.timeout` is
-   disconnected. See [server tips](doc/tips-server.md#stream-transport) for close codes and
-   handshake errors.
+   disconnected. See ["Stream Transport" (server)](doc/tips-server.md#stream-transport) for close
+   codes and handshake errors.
 
-   Opening a connection to a target host that does not answer fails after
+   Opening a connection to a target host that does not answer, fails after
    `soht2.server.target-connect-timeout` with the same error response as a refused connection.
 
    Tunnel upload and exchange requests larger than `soht2.server.max-request-size`, either as
    received or after decompression, are rejected with `413`. Keep the client's
    `soht2.client.read-buffer-size` below the server's `max-request-size`.
-
-   __Breaking change:__ only the actuator `health` endpoint is exposed (anonymously, without
-   details). Other actuator endpoints must be added to `management.endpoints.web.exposure.include`
-   and are available to `ADMIN` users only. Cross-origin access is disabled unless
-   `soht2.server.cors.allowed-origins` lists the origin. See [server tips](doc/tips-server.md).
 3. Run the server with the following command:
     ```shell
     java -jar soht2-server-X.X.X.jar
@@ -211,24 +206,24 @@ Both the client and server components can be run using Java, so on both sides yo
    You have to define `soht2.client.url` and at least one connection in the
    `soht2.client.connections` list. All the rest of properties are optional.
 
-   __Breaking change:__ each connection's local port is bound to `127.0.0.1` by default, so only
-   applications on the same machine can use the tunnel. To share a tunnel with other hosts or
-   containers, set `local-host: 0.0.0.0` (or `::`) on that connection. See
-   [client tips](doc/tips-client.md#local-bind-address).
+   Each connection's local port is bound to `127.0.0.1` by default, so only applications on the same
+   machine can use the tunnel. To share a tunnel with other hosts or containers, set
+   `local-host: 0.0.0.0` (or `::`) on that connection.
+   See ["Local Bind Address"](doc/tips-client.md#local-bind-address).
 
-   __Breaking change:__ compression is configured per connection.
+   Compression is configured per connection.
    `soht2.client.compression` moved to `soht2.client.connections[].compression`, and the old
    top-level key is ignored, so connections that do not set it run without compression. See
-   [client tips](doc/tips-client.md#per-connection-compression).
+   ["Per-Connection Compression"](doc/tips-client.md#per-connection-compression).
 
    If you want to use an HTTP proxy, you can define the `soht2.client.proxy` section with
    appropriate values. When `username` is set, the client uses Basic proxy authentication.
 
-   __Breaking change:__ NTLM proxy authentication and the `soht2.client.proxy.auth` and
+   NTLM proxy authentication and the `soht2.client.proxy.auth` and
    `soht2.client.proxy.domain` properties were removed; leftover keys are ignored. To pass through
    an NTLM proxy, run a local NTLM proxy such as [JNTLM](https://github.com/domax/jntlm) or
-   [CNTLM](https://cntlm.sourceforge.net/) and point `soht2.client.proxy` to it. See
-   [client tips](doc/tips-client.md#ntlm-proxies).
+   [CNTLM](https://cntlm.sourceforge.net/) and point `soht2.client.proxy` to it.
+   See ["NTLM Proxies"](doc/tips-client.md#ntlm-proxies).
 
    The client always talks to the server through Apache HttpClient 5, so
    `soht2.client.max-http-connections` (pool size, total and per route) and
@@ -272,10 +267,15 @@ The client supports three tunnel transports, selected with `soht2.client.transpo
   without client-side polling, so interactive traffic (e.g. SSH) responds within one round trip.
   Each active session uses up to two concurrent HTTP requests, so keep
   `soht2.client.max-http-connections` at least twice the number of expected concurrent sessions.
+
+  See ["Duplex Transport" (client)](doc/tips-client.md#duplex-transport)
+  and ["Duplex Transport" (server)](doc/tips-server.md#duplex-transport) for details.
 * `simple` - the original transport: one request per round trip carries both directions, and the
   client polls with the `soht2.client.poll` settings while the session is idle. Final target bytes
   are delivered before graceful EOF; EOF or a target I/O failure terminates the exchange with
   HTTP 410 and closes the session. A healthy target's read timeout still returns an empty success.
+
+  See ["Simple Transport" (client)](doc/tips-client.md#simple-transport) for details.
 * `stream` (opt-in) - after opening the connection, the client upgrades it to a WebSocket at
   `/api/connection/{id}/stream` and both directions flow over that one socket for the whole
   session, with per-session flow control (`soht2.client.stream.receive-window`) and keepalive
@@ -284,36 +284,13 @@ The client supports three tunnel transports, selected with `soht2.client.transpo
   does not use the Apache HttpClient pool or `spring.http.clients.read-timeout`. Every HTTP proxy
   on the way must support `CONNECT` (for `wss`) or WebSocket upgrades (for `ws`).
 
-Simple mode no longer reports dead target connections as empty successful exchanges. Deploy the
-server update first: older clients already terminate on failed exchanges, and successful payload
-formats are unchanged. A new client falling back to an older server cannot repair that server's
-missing EOF signal. Simple exchanges are not application-retried after failure; a partially
-applied request cannot safely be replayed.
-
-Simple mode uses a 1 ms local-read probe after nonempty responses to drain target data promptly.
-When both directions are idle, it combines `socket-read-timeout` with the configured poll delay in
-a local socket read; local input or EOF wakes that wait immediately. The wait is capped by any
-remaining idle-disconnection timeout. No extra reader task or same-session HTTP concurrency is
-introduced. Allow at least one HTTP pool slot per concurrently exchanging simple session, plus
-headroom for opens and cleanup. Uploads still wait for the same HTTP round trip and the server's
-short target-read timeout; remote data arriving during idle backoff still waits for a poll.
-Duplex remains the preferred/default transport and its waiting behavior is unchanged.
+  See ["Stream Transport" (client)](doc/tips-client.md#stream-transport)
+  and ["Stream Transport" (server)](doc/tips-server.md#stream-transport) for details.
 
 The server lists its transports in the `X-SOHT2-Transports` header of the open response (e.g.
 `simple, duplex, stream`), and the client uses duplex or stream only if it is listed there; a
 response without that header means a simple-only server, so the client falls back to `simple`
-automatically (logged once at INFO level). **Breaking change:** the former single-value
-`X-SOHT2-Transport` header is no longer sent or read, so clients released before the stream
-transport fall back to `simple` against a new server, and new clients do the same against an older
-server. Upgrade the server and its clients together to keep duplex. To roll back to the
-original behavior, for example when a proxy cannot hold long requests, set
-`soht2.client.transport: simple`.
-
-With `transport: stream`, the client upgrades only when the server advertises `stream` when the
-connection is opened. If the server does not advertise it, or the upgrade fails or exceeds
-`soht2.client.stream.handshake-timeout`, the same connection continues with duplex (or simple when
-duplex is not advertised either); the first fallback is logged as a warning. See
-[client tips](doc/tips-client.md#stream-transport).
+automatically (logged once at INFO level). 
 
 Tips & Tricks
 -------------

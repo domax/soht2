@@ -70,13 +70,14 @@ soht2-client        # Show the script help message
 soht2-client start  # Start the SOHT2 client in background
 soht2-client status # Show the status of the SOHT2 client
 soht2-client stop   # Stop the running SOHT2 client
+soht2-client log    # Show the last SOHT2 client log with less pager
 ```
 
 Once the client is started, you can leave it running in the background. It doesn't produce any
 traffic unless some connection is established through it.
 
-Logs are stored in the `~/soht2-client/soht2-client.log` file, and you can check them for any
-issues.
+Logs are stored in the `~/soht2-client/soht2-client*.log` files, and you can check them for any
+issues. Script automatically removes old logs, keeping only files for the last 7 days.
 
 Duplex Transport
 ----------------
@@ -118,10 +119,15 @@ current `soht2.client.poll` delay (default maximum backoff: 1 second). Input or 
 an enabled `disconnect-on-idle-timeout` caps it. Empty responses do not count as traffic.
 
 Keep `max-http-connections` (default `100`) large enough for simultaneously exchanging sessions
-and connection opens/cleanup: simple uses one in-flight exchange per session, not two lanes.
+and connection opens/cleanup: `simple` uses one in-flight exchange per session, not two lanes.
 Increasing the pool cannot eliminate per-session round-trip waits. The server still waits up to
 `soht2.server.socket-read-timeout` when the target is silent, and target data arriving during
-client idle backoff waits for the next poll. Prefer duplex when the intervening proxy supports it.
+client idle backoff waits for the next poll. 
+
+Simple exchanges are not application-retried after failure; a partially applied request cannot
+safely be replayed.
+
+Prefer duplex when the intervening proxy supports it.
 
 Stream Transport
 ----------------
