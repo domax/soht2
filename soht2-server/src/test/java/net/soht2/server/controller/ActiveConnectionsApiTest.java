@@ -100,10 +100,6 @@ class ActiveConnectionsApiTest {
     assertThat(response.statusCode()).isEqualTo(200);
     val docs = JSON.readTree(response.body());
 
-    val legacy = operation(docs, "/api/connection", "get");
-    assertThat(legacy.path("deprecated").asBoolean(false)).isTrue();
-    assertThat(legacy.path("description").asString()).contains("/api/connection/active");
-
     val active = operation(docs, "/api/connection/active", "get");
     assertThat(active.path("deprecated").asBoolean(false)).isFalse();
     val names = new java.util.ArrayList<String>();
@@ -183,11 +179,6 @@ class ActiveConnectionsApiTest {
     val modes = new java.util.ArrayList<String>();
     body.path("data").forEach(c -> modes.add(c.path("transport").asString()));
     assertThat(modes).containsExactly("simple", "simple", "stream", "stream");
-
-    val legacy = JSON.readTree(get("/api/connection", true).body());
-    val legacyModes = new java.util.ArrayList<String>();
-    legacy.forEach(c -> legacyModes.add(c.path("transport").asString(null)));
-    assertThat(legacyModes).containsOnly("simple", "duplex", "stream", null).hasSize(8);
   }
 
   @Test

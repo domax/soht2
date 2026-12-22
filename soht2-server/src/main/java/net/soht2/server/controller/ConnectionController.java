@@ -127,38 +127,6 @@ public class ConnectionController {
   }
 
   /**
-   * Lists all currently open SOHT2 connections.
-   *
-   * @param authentication the current authentication object containing user details
-   * @return a collection of {@link Soht2Connection} objects representing the open connections
-   * @deprecated the unbounded array may become huge for proxy-style clients; use {@link
-   *     #listActive(MultiValueMap, Authentication) GET /api/connection/active} with {@code pg} and
-   *     {@code sz} instead. Retained for compatibility; no removal is scheduled.
-   */
-  // <editor-fold desc="OpenAPI Annotations">
-  @Tag(name = "Connection Requests")
-  @Operation(
-      deprecated = true,
-      summary = "Lists all currently open SOHT2 connections (deprecated).",
-      description =
-          "Deprecated: returns an unbounded array. Use GET /api/connection/active instead, which"
-              + " returns a page envelope (data, totalItems, totalPages, paging) selected with"
-              + " pg and sz. For user in "
-              + ROLE_ADMIN
-              + " role it returns all connections, "
-              + "for other users it returns only their own connections.")
-  @SecurityRequirement(name = "Basic Authentication")
-  @ApiResponse(responseCode = "200")
-  @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(hidden = true)))
-  @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(hidden = true)))
-  // </editor-fold>
-  @Deprecated(forRemoval = true)
-  @GetMapping(produces = APPLICATION_JSON_VALUE)
-  public Collection<Soht2Connection> list(Authentication authentication) {
-    return soht2Service.list(authentication);
-  }
-
-  /**
    * Retrieves one page of currently open SOHT2 connections with a single optional sort and filter
    * criterion.
    *

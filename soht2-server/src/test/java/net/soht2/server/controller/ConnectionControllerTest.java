@@ -625,26 +625,6 @@ class ConnectionControllerTest {
   }
 
   @Test
-  void list_legacyArray_OK() throws Exception {
-    val conn =
-        Soht2Connection.builder()
-            .user(Soht2User.builder().username("system").build())
-            .clientHost("127.0.0.1")
-            .targetHost("squid")
-            .targetPort(3128)
-            .openedAt(LocalDateTime.parse("2026-01-01T10:00"))
-            .build();
-    doReturn(List.of(conn)).when(soht2Service).list(any(Authentication.class));
-
-    mockMvc
-        .perform(get("/api/connection"))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$").isArray())
-        .andExpect(jsonPath("$[0].id").value(conn.id().toString()))
-        .andExpect(jsonPath("$[0].targetPort").value(3128));
-  }
-
-  @Test
   void listActive_pageShape_OK() throws Exception {
     val conn =
         Soht2Connection.builder()

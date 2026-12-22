@@ -178,15 +178,14 @@ public class Soht2Service {
     log.debug("listActive: query={}, authentication={}", query, authentication);
     val cu = getCurrentUser(authentication).orElse(EMPTY_CU);
 
-    val captured = new ArrayList<Soht2Connection>();
-    for (val sc : connections.values()) {
-      val soht2 = sc.soht2();
-      if (isVisible(soht2, cu))
-        captured.add(
-            soht2
-                .withBytesExchanged(sc.bytesRead(), sc.bytesWritten())
-                .withTransport(sc.transportName()));
-    }
+    val captured =
+        connections.values().stream()
+            .filter(sc -> isVisible(sc.soht2(), cu))
+            .map(sc ->
+                sc.soht2()
+                    .withBytesExchanged(sc.bytesRead(), sc.bytesWritten())
+                    .withTransport(sc.transportName()))
+            .toList();
 
     val selection = query.select(captured);
     return ActivePage.builder()
@@ -199,10 +198,11 @@ public class Soht2Service {
   private static boolean isVisible(@Nullable Soht2Connection soht2, CurrentUser cu) {
     if (soht2 == null) return false;
     if (cu.isAdmin()) return true;
-    val user = soht2.user();
-    return user != null
-        && user.username() != null
-        && user.username().toLowerCase().equals(cu.name());
+    return ofNullable(soht2.user())
+        .map(Soht2User::username)
+        .map(String::toLowerCase)
+        .filter(un -> un.equals(cu.name()))
+        .isPresent();
   }
 
   @SuppressWarnings("NullableProblems")
