@@ -79,7 +79,8 @@ The `stream` mode carries both directions of a session over a single WebSocket, 
 the way allows WebSocket upgrades. But it is opt-in and falls back to `duplex` when the server does
 not advertise it or the upgrade fails (see [Transport](#transport) for details).
 However, the `stream` mode is more efficient than `duplex` when it is available, as it reduces the
-number of concurrent HTTP requests and allows for better flow control and keepalive mechanisms.
+number of concurrent HTTP requests and allows for better flow control and keepalive mechanisms
+(see ["Tunnel Performance: duplex vs stream"](doc/performance-duplex-vs-stream.md) for details).
 
 The admin UI shows the mode each connection actually uses (after any fallback) in the **Mode**
 column of the Connections and History screens.
@@ -291,6 +292,9 @@ The server lists its transports in the `X-SOHT2-Transports` header of the open r
 `simple, duplex, stream`), and the client uses duplex or stream only if it is listed there; a
 response without that header means a simple-only server, so the client falls back to `simple`
 automatically (logged once at INFO level). 
+
+For measured latency and throughput of `duplex` vs `stream` (SSH, scp, SOCKS, and HTTP proxy use
+cases), see ["Tunnel Performance: duplex vs stream"](doc/performance-duplex-vs-stream.md).
 
 Tips & Tricks
 -------------
